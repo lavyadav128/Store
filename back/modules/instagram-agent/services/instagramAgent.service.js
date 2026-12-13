@@ -782,3 +782,27 @@ export async function createAdminUploadedReel({
 
   return content;
 }
+
+export async function getNextLoopedSong(customSongs = null) {
+  let songs = customSongs;
+  if (!songs || songs.length === 0) {
+    const config = await getInstagramConfig();
+    songs = config?.listedSongs || [];
+  }
+
+  const activeSongs = (songs || []).filter((s) => s.active !== false && s.audioUrl && String(s.audioUrl).trim() !== "");
+  if (activeSongs.length === 0) {
+    throw new Error("Add at least one active uploaded song with an audio URL before starting daily Reels.");
+  }
+  if (activeSongs.length === 1) {
+    return activeSongs[0];
+  }
+
+  const pastCount = await InstagramContent.countDocuments({
+    createdBy: "agent",
+    status: "published",
+    "audioTrack.audioUrl": { $ne: "" },
+  });
+
+  return activeSongs[pastCount % activeSongs.length];
+}

@@ -74,10 +74,13 @@ import recoveryOfferRoutes from './modules/revenue-recovery/routes/recoveryOffer
 import recoveryClientRoutes from './modules/revenue-recovery/routes/recoveryClient.routes.js';
 import instagramAgentRoutes, { instagramWebhookRouter } from './modules/instagram-agent/routes/instagramAgent.routes.js';
 import { startInstagramAgentScheduler } from './modules/instagram-agent/services/instagramScheduler.service.js';
+import youtubeAgentRoutes, { youtubeOAuthCallbackRouter } from './modules/youtube-agent/routes/youtubeAgent.routes.js';
+import { startYouTubeAgentScheduler } from './modules/youtube-agent/services/youtubeScheduler.service.js';
+import claudeRoutes from './shared/routes/claude.routes.js';
+import dualPublishRoutes from './shared/routes/dualPublish.routes.js';
 import clientAgentRoutes, { clientAgentPublicRouter } from './modules/client-agent/routes/clientAgent.routes.js';
 import { startClientAgentScheduler } from './modules/client-agent/services/clientAgentScheduler.service.js';
 import pochiRoutes from './modules/pochi/routes/pochi.routes.js';
-import analyticsRouter from './modules/analytics/routes/analytics.routes.js';
 
 import http from 'node:http';
 import { initSocket } from './shared/socket/io.js';
@@ -91,8 +94,12 @@ import './config/redis.js';
 
 import dns from 'node:dns';
 
-// dns.setServers(['8.8.8.8', '8.8.4.4']); // Google DNS
-// dns.setServers(['1.1.1.1']);        // Cloudflare alternative
+// On Windows, Node's c-ares resolver can fall back to 127.0.0.1 and fail
+// SRV lookups (`querySrv ECONNREFUSED`) required by `mongodb+srv://` URIs.
+const PUBLIC_DNS_SERVERS = ['8.8.8.8', '8.8.4.4', '1.1.1.1'];
+if (dns.getServers().every((ip) => ip === '127.0.0.1' || ip === '::1')) {
+  dns.setServers(PUBLIC_DNS_SERVERS);
+}
 // ─────────────────────────────────────────────────────────────
 // LOAD ENVIRONMENT VARIABLES
 // ─────────────────────────────────────────────────────────────
@@ -213,6 +220,10 @@ app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 // ═════════════════════════════════════════════════════════════
 
 // Specific module routes
+app.use('/api/admin/claude', claudeRoutes);
+app.use('/api/dual-publish', dualPublishRoutes);
+app.use('/api/youtube-agent', youtubeOAuthCallbackRouter);
+app.use('/api/youtube-agent', youtubeAgentRoutes);
 app.use('/api/instagram-agent', instagramAgentRoutes);
 app.use('/api/client-agent/public', clientAgentPublicRouter);
 app.use('/api/client-agent', clientAgentRoutes);
@@ -253,7 +264,6 @@ app.use('/api/notes', notesRouter);
 
 app.use('/api/agent/revenue-recovery', revenueRecoveryRoutes);
 app.use('/api/admin/pochi', pochiRoutes);
-app.use('/api/analytics', analyticsRouter);
 
 app.use("/api/recommendations",recommendationRouter);
 app.use("/api/catalog", catalogRouter);
@@ -486,6 +496,23 @@ async function connectDB() {
     await mongoose.connect(process.env.MONGO_URI);  // ✅ No extra options needed
     console.log("✅ Connected to MongoDB");
   } catch (err) {
+    const isDnsSrvError =
+      err?.syscall === 'querySrv' ||
+      ['ECONNREFUSED', 'ETIMEOUT', 'ESERVFAIL', 'ENOTFOUND'].includes(err?.code);
+
+    if (isDnsSrvError) {
+      try {
+        console.warn("⚠️ System DNS failed SRV lookup; retrying MongoDB with public DNS...");
+        dns.setServers(PUBLIC_DNS_SERVERS);
+        await mongoose.connect(process.env.MONGO_URI);
+        console.log("✅ Connected to MongoDB");
+        return;
+      } catch (retryErr) {
+        console.error("❌ MongoDB connection error after DNS fallback:", retryErr);
+        process.exit(1);
+      }
+    }
+
     console.error("❌ MongoDB connection error:", err);
     process.exit(1);
   }
@@ -513,6 +540,7 @@ httpServer.listen(PORT, "0.0.0.0", () => {
 
 connectDB().then(() => {
   startInstagramAgentScheduler();
+  startYouTubeAgentScheduler();
   startClientAgentScheduler();
   startRevenueRecoveryScheduler();
 });

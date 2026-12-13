@@ -53,20 +53,12 @@ import UserProfileSection from "./UserProfileSection";
 import AccountCircleIcon from "@mui/icons-material/AccountCircle";
 import RevenueRecoveryDashboard from "../revenue-recovery/RevenueRecoveryDashboard";
 import AdminDashboard from "./AdminDashboard";
-import DataAnalysisStudio from "../analytics/DataAnalysisStudio";
-import AiMlEngineStudio from "../analytics/AiMlEngineStudio";
-import DataAiAcademyStudio from "../analytics/DataAiAcademyStudio";
-import TelcoCustomerAiSystemStudio from "../analytics/TelcoCustomerAiSystemStudio";
-import WavesIcon from "@mui/icons-material/Waves";
-import FloodAiSystemStudio from "../analytics/FloodAiSystemStudio";
-import TableChartIcon from "@mui/icons-material/TableChart";
-import ErrorBoundary from "../../shared/components/ErrorBoundary";
-import InsightsIcon from "@mui/icons-material/Insights";
-import PsychologyIcon from "@mui/icons-material/Psychology";
 import Dreams from "./Dreams";
 import Batches from "../batches/Batches";
 import NotesManager from "../notes/Notesmanager";
 import InstagramGrowthAgent from "../instagram-agent/InstagramGrowthAgent";
+import YouTubeGrowthAgent from "../youtube-agent/YouTubeGrowthAgent";
+import SmartDisplayIcon from "@mui/icons-material/SmartDisplay";
 import ClientAgent from "../client-agent/ClientAgent";
 import ProjectEnquiry from "../client-agent/ProjectEnquiry";
 import ProjectPayment from "../client-agent/ProjectPayment";
@@ -82,17 +74,13 @@ const VIEW_DOUBTS        = "doubts";
 const VIEW_PAYMENTS      = "payments";
 const VIEW_ADMIN         = "admin";
 const VIEW_INSTAGRAM     = "instagram-agent";
+const VIEW_YOUTUBE       = "youtube-agent";
 const VIEW_CLIENT_AGENT  = "client-agent";
 const VIEW_DREAMS        = "dreams";
 const VIEW_FILES         = "files";
 const VIEW_BATCH         = "batches";
 const VIEW_NOTES         = "notes";
 const VIEW_REVENUE_RECOVERY = "revenue-recovery";
-const VIEW_DATA_ANALYSIS = "data-analysis";
-const VIEW_AIML = "ai-ml";
-const VIEW_DATA_AUDIT = "data-audit";
-const VIEW_TELCO_GUIDE = "telco-ai-system";
-const VIEW_FLOOD_GUIDE = "flood-ai-system";
 const VIEW_PROFILE = "profile";
 
 const SECTIONS = [
@@ -172,15 +160,11 @@ const ADMIN_NAV = [
   { icon: DashboardIcon,  title: "Admin Dashboard", view: VIEW_ADMIN },
   { icon: UploadFileIcon, title: "File Manager",    view: VIEW_FILES },
   { icon: InstagramIcon,  title: "Instagram Agent", view: VIEW_INSTAGRAM },
+  { icon: SmartDisplayIcon, title: "YouTube Agent", view: VIEW_YOUTUBE },
   { icon: BusinessCenterIcon, title: "AI Client Agent", view: VIEW_CLIENT_AGENT },
   { icon: BatchPredictionIcon,  title: "Batches",       view: VIEW_BATCH },
   { icon: NotesIcon,      title: " Best Notes",       view: VIEW_NOTES },
   { icon: BoltIcon, title: "Revenue Recovery", view: VIEW_REVENUE_RECOVERY },
-  { icon: InsightsIcon, title: "Data Analysis", view: VIEW_DATA_ANALYSIS },
-  { icon: PsychologyIcon, title: "AI / ML Engine", view: VIEW_AIML },
-  { icon: SchoolIcon, title: "Data & AI/ML Academy", view: VIEW_DATA_AUDIT },
-  { icon: LayersIcon, title: "Telco AI System (A-Z)", view: VIEW_TELCO_GUIDE },
-  { icon: WavesIcon, title: "Flood AI System (A-Z)", view: VIEW_FLOOD_GUIDE },
 
 ];
 
@@ -475,7 +459,13 @@ const Dashboard = () => {
 
   const isAdminRoute = location.pathname === "/admin-dashboard";
 
-  const [activeView, setActiveView] = useState(() => new URLSearchParams(location.search).get('view') === 'notifications' ? VIEW_NOTIFICATIONS : (isAdminRoute ? VIEW_DREAMS : VIEW_HOME));
+  const [activeView, setActiveView] = useState(() => {
+    const viewParam = new URLSearchParams(location.search).get("view");
+    if (viewParam === "notifications") return VIEW_NOTIFICATIONS;
+    if (isAdminRoute && viewParam === VIEW_YOUTUBE) return VIEW_YOUTUBE;
+    if (isAdminRoute && viewParam === VIEW_INSTAGRAM) return VIEW_INSTAGRAM;
+    return isAdminRoute ? VIEW_DREAMS : VIEW_HOME;
+  });
   const [purchases, setPurchases] = useState([]);
   const [showPopup,    setShowPopup]    = useState(false);
   const [popupMessage, setPopupMessage] = useState("");
@@ -1255,6 +1245,9 @@ const Dashboard = () => {
                   {activeView === VIEW_INSTAGRAM && (
                     <Fade in timeout={400}><Box><InstagramGrowthAgent /></Box></Fade>
                   )}
+                  {activeView === VIEW_YOUTUBE && (
+                    <Fade in timeout={400}><Box><YouTubeGrowthAgent /></Box></Fade>
+                  )}
                   {activeView === VIEW_CLIENT_AGENT && (
                     <Fade in timeout={400}><Box><ClientAgent /></Box></Fade>
                   )}
@@ -1269,21 +1262,6 @@ const Dashboard = () => {
                   )}
                   {activeView === VIEW_REVENUE_RECOVERY && (
                     <Fade in timeout={400}><Box><RevenueRecoveryDashboard /></Box></Fade>
-                  )}
-                  {activeView === VIEW_DATA_ANALYSIS && (
-                    <ErrorBoundary><Fade in timeout={400}><Box><DataAnalysisStudio /></Box></Fade></ErrorBoundary>
-                  )}
-                  {activeView === VIEW_AIML && (
-                    <ErrorBoundary><Fade in timeout={400}><Box><AiMlEngineStudio /></Box></Fade></ErrorBoundary>
-                  )}
-                  {activeView === VIEW_DATA_AUDIT && (
-                    <ErrorBoundary><Fade in timeout={400}><Box><DataAiAcademyStudio /></Box></Fade></ErrorBoundary>
-                  )}
-                  {activeView === VIEW_TELCO_GUIDE && (
-                    <ErrorBoundary><Fade in timeout={400}><Box><TelcoCustomerAiSystemStudio /></Box></Fade></ErrorBoundary>
-                  )}
-                  {activeView === VIEW_FLOOD_GUIDE && (
-                    <ErrorBoundary><Fade in timeout={400}><Box><FloodAiSystemStudio /></Box></Fade></ErrorBoundary>
                   )}
 
                 </>

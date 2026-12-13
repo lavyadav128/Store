@@ -36,10 +36,8 @@ import CloudUploadIcon from "@mui/icons-material/CloudUpload";
 import CampaignIcon from "@mui/icons-material/Campaign";
 import SendIcon from "@mui/icons-material/Send";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import SearchIcon from "@mui/icons-material/Search";
 import MusicNoteIcon from "@mui/icons-material/MusicNote";
 import AddIcon from "@mui/icons-material/Add";
-import StarIcon from "@mui/icons-material/Star";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
 import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import VolumeOffIcon from "@mui/icons-material/VolumeOff";
@@ -48,6 +46,9 @@ import HeadsetIcon from "@mui/icons-material/Headset";
 import ScheduleIcon from "@mui/icons-material/Schedule";
 import LoopIcon from "@mui/icons-material/Loop";
 import SecurityIcon from "@mui/icons-material/Security";
+import AiBrainConnectDialog from "../../shared/components/AiBrainConnectDialog";
+import DualUploadPublishCard from "../../shared/components/DualUploadPublishCard";
+import WeeklyAiClipperCard from "../../shared/components/WeeklyAiClipperCard";
 import server from "../../shared/environment";
 
 const authHeaders = () => {
@@ -132,125 +133,10 @@ const NATURE_REALMS = [
   }
 ];
 
-const FRONTEND_VERIFIED_KOHLI_QUOTES = [
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130658.jpg",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130658.jpg",
-    title: "Start Unknown Finish Unforgettable - Virat Kohli Wallpaper",
-    quote: "START UNKNOWN FINISH UNFORGETTABLE.",
-    topic: "Finish Unforgettable",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  },
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130646.jpg",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130646.jpg",
-    title: "Self-Belief and Hard Work Will Always Deliver Success - Virat Kohli",
-    quote: "SELF-BELIEF AND HARD WORK WILL ALWAYS DELIVER SUCCESS.",
-    topic: "Unstoppable Self-Belief",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  },
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130648.jpg",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130648.jpg",
-    title: "Whatever You Want To Do, Do With Full Passion - Virat Kohli",
-    quote: "WHATEVER YOU WANT TO DO, DO WITH FULL PASSION AND WORK REALLY HARD TOWARDS IT. DON'T LOOK ANYWHERE ELSE.",
-    topic: "Pure Focus & Passion",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  },
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130651.png",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130651.png",
-    title: "If You Want To Be Strong, Learn To Fight Alone - Virat Kohli",
-    quote: "IF YOU WANT TO BE STRONG, LEARN TO FIGHT ALONE.",
-    topic: "Lone Warrior Mentality",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  },
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130653.jpg",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130653.jpg",
-    title: "Never Give Up - Hard Work and Sunshine - Virat Kohli",
-    quote: "NEVER GIVE UP. TODAY IS HARD, TOMORROW WILL BE WORSE, BUT THE DAY AFTER TOMORROW WILL BE SUNSHINE.",
-    topic: "Resilience Through Darkness",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  },
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130656.jpg",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130656.jpg",
-    title: "If You Are True To Yourself, You Will Be Successful - Virat Kohli",
-    quote: "THERE WILL BE A FEW DISTRACTIONS, BUT IF YOU ARE TRUE TO YOURSELF, YOU WILL BE SUCCESSFUL FOR SURE.",
-    topic: "Fearless Authenticity",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  },
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130660.png",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130660.png",
-    title: "Preparation Over Doubt - King Kohli Motivation",
-    quote: "CONFIDENCE IS SOMETHING THAT YOU DEVELOP FROM YOUR PREPARATION. IF YOU PREPARE HARD, YOU DON'T FEAR ANYTHING.",
-    topic: "Preparation Over Doubt",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  },
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130661.jpg",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130661.jpg",
-    title: "In The Mind of a Chaser - Match Winner Virat Kohli",
-    quote: "IN THE MIND OF A CHASER, THERE IS NO PLACE FOR DOUBT. EVERY BALL IS AN OPPORTUNITY TO WRITE HISTORY.",
-    topic: "The Chase Master Mindset",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  },
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130664.jpg",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130664.jpg",
-    title: "Daily Relentless Grind - Virat Kohli Gym & Cricket Motivation",
-    quote: "WHEN YOU ARE PASSIONATE ABOUT WHAT YOU DO, YOU DON'T NEED MOTIVATION. YOU JUST NEED TO SHOW UP EVERY SINGLE DAY.",
-    topic: "Daily Relentless Grind",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  },
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130670.jpg",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130670.jpg",
-    title: "Raw Confidence & Aura - King Kohli Attitude",
-    quote: "I LIKE TO BE MYSELF, AND I DON'T PRETEND. I AM WHAT I AM.",
-    topic: "Raw Confidence & Aura",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  },
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130679.jpg",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130679.jpg",
-    title: "Match Winning Conviction - Virat Kohli India Victory",
-    quote: "I ALWAYS BELIEVED THAT IF I STAY ON THE CREASE TILL THE END, INDIA WILL WIN.",
-    topic: "Match Winning Conviction",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  },
-  {
-    imageUrl: "https://wallpapercave.com/wp/wp9130691.jpg",
-    thumbnailUrl: "https://wallpapercave.com/wp/wp9130691.jpg",
-    title: "The Bat is a Weapon - Virat Kohli Century Roar",
-    quote: "THE BAT IS NOT A TOY, IT'S A WEAPON. IT GAVE ME EVERYTHING IN MY LIFE.",
-    topic: "Warrior Mentality",
-    sourceUrl: "https://wallpapercave.com/virat-kohli-quotes-wallpapers",
-  }
-];
-
 const FRONTEND_DEFAULT_SONGS = [];
 
-const matchSongToQuote = (quoteText, topicText, songsList) => {
-  const activeSongs = (songsList || []).filter((s) => s.active !== false);
-  if (!activeSongs || activeSongs.length === 0) return null;
-  if (activeSongs.length === 1) return activeSongs[0];
-
-  const text = `${quoteText || ""} ${topicText || ""}`.toLowerCase();
-
-  let hash = 0;
-  for (let i = 0; i < text.length; i++) {
-    hash = (hash << 5) - hash + text.charCodeAt(i);
-    hash |= 0;
-  }
-  const index = Math.abs(hash) % activeSongs.length;
-  return activeSongs[index];
-};
-
 export default function InstagramGrowthAgent() {
-  const [activeTab, setActiveTab] = useState("virat_kohli"); // "virat_kohli" | "nature_reels"
+  const [activeTab, setActiveTab] = useState("claude_brain"); // "claude_brain" | "nature_reels" | "audio_songs"
   const [data, setData] = useState({
     account: { connected: true, username: "quietframes.ai", followers: 4, reach: null, mediaCount: 25 },
     content: [],
@@ -261,15 +147,15 @@ export default function InstagramGrowthAgent() {
   const [config, setConfig] = useState({
     autoReplyComments: true,
     autoReplyMessages: true,
-    searchTopic: "Virat Kohli quotes images",
+    searchTopic: "",
     listedSongs: [],
   });
   const [growthAnalysis, setGrowthAnalysis] = useState({
-    growthStatus: "👑 Virat Kohli Inspiration Mode",
-    growthBadgeColor: "#eab308",
-    growthSummary: "Google Image search and Listed Song engine active. 1-Click ready for direct Instagram publishing.",
-    topCategory: "👑 King Kohli Motivation",
-    recommendation: "Pair high-impact Virat Kohli quotes with your custom listed songs for maximum reel virality.",
+    growthStatus: "⚡ AI Viral Reels & Dual Sync",
+    growthBadgeColor: "#16a34a",
+    growthSummary: "Upload Video + Tags dual publisher and Pro 9:16 Reels engine active.",
+    topCategory: "⚡ Pro Viral Reels",
+    recommendation: "Upload any MP4 video with comma-separated tags above to publish simultaneously on Instagram Reels & YouTube Shorts.",
   });
   const [loading, setLoading] = useState(true);
   const [snack, setSnack] = useState({ open: false, text: "", severity: "success" });
@@ -279,23 +165,20 @@ export default function InstagramGrowthAgent() {
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
   const [exchangingToken, setExchangingToken] = useState(false);
   const [longLivedResult, setLongLivedResult] = useState(null);
-
-  // ── VIRAT KOHLI AGENT STATES ──
-  const [searchQuery, setSearchQuery] = useState("Virat Kohli quotes images");
-  const [searchingGoogle, setSearchingGoogle] = useState(false);
-  const [googleResults, setGoogleResults] = useState(FRONTEND_VERIFIED_KOHLI_QUOTES);
-  const [defaultQuotes, setDefaultQuotes] = useState([]);
-  const [selectedKohliImage, setSelectedKohliImage] = useState(FRONTEND_VERIFIED_KOHLI_QUOTES[0]);
-  const [selectedQuoteText, setSelectedQuoteText] = useState(FRONTEND_VERIFIED_KOHLI_QUOTES[0].quote);
-  const [selectedTopicText, setSelectedTopicText] = useState(FRONTEND_VERIFIED_KOHLI_QUOTES[0].topic);
   const [selectedSongId, setSelectedSongId] = useState("");
-  const [customKohliCaption, setCustomKohliCaption] = useState("");
-  const [customKohliHashtags, setCustomKohliHashtags] = useState(
-    "#ViratKohli #KingKohli #ViratKohliQuotes #CricketInspiration #RCB #IndianCricketTeam #MotivationalQuotes #NeverGiveUp #ChampionMindset #ReelsInstagram"
-  );
-  const [publishingKohliPost, setPublishingKohliPost] = useState(false);
-  const [autoRunningAgent, setAutoRunningAgent] = useState(false);
-  const [autoRunProgressText, setAutoRunProgressText] = useState("");
+
+  // ── CLAUDE / MULTI-GATEWAY AI BRAIN STATES (INSTAGRAM) ──
+  const [claudeStatus, setClaudeStatus] = useState({ connected: false, source: "none", keyHint: "", model: "claude-sonnet-4-20250514", availableModels: [] });
+  const [claudeModalOpen, setClaudeModalOpen] = useState(false);
+  const [analyzingIgReach, setAnalyzingIgReach] = useState(false);
+  const [generatingIgStrategy, setGeneratingIgStrategy] = useState(false);
+  const [savingIgClaudeConfig, setSavingIgClaudeConfig] = useState(false);
+  const [igGoalInput, setIgGoalInput] = useState("Maximize Reels shares, saves & non-follower reach toward 1M+ followers");
+  const [igTopicHint, setIgTopicHint] = useState("");
+  const [igGeneratedPackage, setIgGeneratedPackage] = useState(null);
+  const [igPillarsText, setIgPillarsText] = useState("");
+  const [runningProReel, setRunningProReel] = useState(false);
+  const [proReelResult, setProReelResult] = useState(null);
 
   // ── LISTED SONGS STATES ──
   const [listedSongs, setListedSongs] = useState([]);
@@ -536,9 +419,15 @@ export default function InstagramGrowthAgent() {
         }));
         if (overviewData.config) {
           setConfig((prev) => ({ ...prev, ...overviewData.config }));
+          if (Array.isArray(overviewData.config.contentPillars)) {
+            setIgPillarsText(overviewData.config.contentPillars.join(", "));
+          }
           if (overviewData.config.listedSongs && Array.isArray(overviewData.config.listedSongs)) {
             setListedSongs(overviewData.config.listedSongs);
           }
+        }
+        if (overviewData.claudeStatus) {
+          setClaudeStatus(overviewData.claudeStatus);
         }
         if (overviewData.account?.followers !== undefined) {
           setLiveFollowers(overviewData.account.followers);
@@ -567,150 +456,6 @@ export default function InstagramGrowthAgent() {
     }, 30000);
     return () => clearInterval(timer);
   }, []);
-
-  // ── GOOGLE SEARCH HANDLER ──
-  const handleSearchGoogle = async (queryToSearch) => {
-    const q = queryToSearch || searchQuery || "Virat Kohli quotes images";
-    setSearchingGoogle(true);
-    try {
-      const res = await fetch(`${server}/api/instagram-agent/search-google-quotes`, {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ query: q, limit: 12 }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.results && data.results.length > 0) {
-          setGoogleResults(data.results);
-          if (data.defaultQuotes) setDefaultQuotes(data.defaultQuotes);
-          if (!selectedKohliImage || !data.results.some((r) => r.imageUrl === selectedKohliImage.imageUrl)) {
-            handleSelectImageForPost(data.results[0]);
-          }
-          notify(`Loaded ${data.results.length} Google images & quotes for "${q}"`);
-          return;
-        }
-      }
-      setGoogleResults(FRONTEND_VERIFIED_KOHLI_QUOTES);
-    } catch (err) {
-      console.warn("[Google search notice]: Using verified quote wallpapers", err.message);
-      setGoogleResults(FRONTEND_VERIFIED_KOHLI_QUOTES);
-    } finally {
-      setSearchingGoogle(false);
-    }
-  };
-
-  const handleSelectImageForPost = (item) => {
-    setSelectedKohliImage(item);
-    const qText = item.quote || "Self-belief and hard work will always earn you success.";
-    const tText = item.topic || "King Kohli Mindset";
-    setSelectedQuoteText(qText);
-    setSelectedTopicText(tText);
-    const hashtagsStr = "#ViratKohli #KingKohli #ViratKohliQuotes #CricketInspiration #RCB #IndianCricketTeam #MotivationalQuotes #NeverGiveUp #ChampionMindset #ReelsInstagram";
-    setCustomKohliHashtags(hashtagsStr);
-
-    // Auto-match song based on quote vibe!
-    const available = listedSongs.length > 0 ? listedSongs : [];
-    const matched = matchSongToQuote(qText, tText, available);
-    if (matched) {
-      setSelectedSongId(matched._id);
-    }
-  };
-
-  // ── 1-CLICK AUTONOMOUS AGENT EXECUTION ──
-  const handleAutoRunAgent = async () => {
-    setAutoRunningAgent(true);
-    setAutoRunProgressText("1. Browsing Google for fresh Virat Kohli quote images...");
-
-    try {
-      setTimeout(() => {
-        setAutoRunProgressText("2. Generating 9:16 Video Reel & attaching looped song...");
-      }, 1500);
-
-      setTimeout(() => {
-        setAutoRunProgressText("3. Uploading to CDN & publishing Reel to Instagram @quietframes.ai...");
-      }, 3500);
-
-      const res = await fetch(`${server}/api/instagram-agent/auto-run-virat-kohli`, {
-        method: "POST",
-        headers: authHeaders(),
-      });
-      const result = await res.json();
-
-      if (result.success) {
-        notify(result.message || "Published 9:16 Video Reel to Instagram successfully! 👑🚀", "success");
-        load();
-      } else {
-        notify(result.error || "Agent execution encountered an issue.", "error");
-      }
-    } catch (err) {
-      notify(`Error running agent: ${err.message}`, "error");
-    } finally {
-      setAutoRunningAgent(false);
-      setAutoRunProgressText("");
-    }
-  };
-
-  // ── PUBLISH SELECTED KOHLI POST ──
-  const handlePublishSelectedKohliPost = async () => {
-    if (!selectedKohliImage?.imageUrl) {
-      notify("Please select an image from Google search results first.", "error");
-      return;
-    }
-
-    setPublishingKohliPost(true);
-    try {
-      const chosenSong = listedSongs.find((s) => String(s._id) === String(selectedSongId)) || listedSongs[0] || null;
-      const res = await fetch(`${server}/api/instagram-agent/create-virat-kohli-post`, {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({
-          imageUrl: selectedKohliImage.imageUrl,
-          quote: selectedQuoteText,
-          topic: selectedTopicText,
-          song: chosenSong,
-          customCaption: customKohliCaption,
-          customHashtags: customKohliHashtags.split(/\s+/).filter(Boolean),
-          publishImmediately: true,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || data.message || `Request failed (${res.status})`);
-      }
-
-      if (data.jobId) {
-        let completed = false;
-        for (let attempt = 0; attempt < 100; attempt += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 3000));
-          let jobRes;
-          try {
-            jobRes = await fetch(`${server}/api/instagram-agent/kohli-publish-jobs/${data.jobId}`, { headers: authHeaders() });
-          } catch (pollError) {
-            if (attempt < 99) continue;
-            throw new Error(`Could not reconnect to check publishing status: ${pollError.message}`);
-          }
-          const jobData = await jobRes.json();
-          if (!jobRes.ok || !jobData.success) throw new Error(jobData.error || `Status check failed (${jobRes.status})`);
-          if (jobData.job.status === "failed") throw new Error(jobData.job.error || "Instagram could not publish this Reel.");
-          if (jobData.job.status === "published") {
-            completed = true;
-            break;
-          }
-        }
-        if (!completed) throw new Error("Reel is still processing. Check the published posts list shortly; the server job continues in the background.");
-        notify("🎉 9:16 Reel published directly to Instagram!", "success");
-        load();
-      } else {
-        notify("🎉 9:16 Reel published directly to Instagram!", "success");
-        load();
-      }
-    } catch (err) {
-      notify(`Failed to publish: ${err.message}`, "error");
-    } finally {
-      setPublishingKohliPost(false);
-    }
-  };
 
   // ── LISTED SONGS ACTIONS ──
   const handleAudioFileSelected = async (e) => {
@@ -1028,6 +773,9 @@ export default function InstagramGrowthAgent() {
         </Paper>
       </Box>
 
+      {/* Primary Simple Dual Uploader: Video + Tags -> Publish to Both YouTube & Instagram */}
+      <DualUploadPublishCard onPublished={load} notify={notify} />
+
       {/* ── AUTONOMOUS DAILY POSTING MASTER CONTROLLER CARD ── */}
       <Paper
         sx={{
@@ -1069,7 +817,7 @@ export default function InstagramGrowthAgent() {
               </Typography>
               <Typography sx={{ fontFamily: "'DM Sans', sans-serif", fontSize: { xs: 12, sm: 13 }, color: config.running ? "#a1a1aa" : "#71717a", wordBreak: "break-word" }}>
                 {config.running
-                  ? `Posting 1 unique 9:16 Reel daily at ${config.dailyPostTime || "12:00"} IST, alternating Virat Kohli and Cristiano Ronaldo with your songs in a loop.`
+                  ? `Posting 1 Pro 9:16 Viral Reel daily at ${config.dailyPostTime || "12:00"} IST powered by Antigravity AI & your looped audio tracks.`
                   : "Click 'Start Autonomous Agent' to enable automatic daily posting with your uploaded songs until stopped."}
               </Typography>
             </Box>
@@ -1236,7 +984,7 @@ export default function InstagramGrowthAgent() {
               </Typography>
             </Box>
             <Typography sx={{ fontSize: 13, fontWeight: 700, color: config.running ? "#ffffff" : "#09090b", mt: 0.5, wordBreak: "break-word" }}>
-              {statusSummary?.publishedToday ? "✅ Today's Reel Published" : `⏳ ${statusSummary?.nextAthlete || "Next athlete"} scheduled for today`}
+              {statusSummary?.publishedToday ? "✅ Today's Reel Published" : "⏳ Next daily Reel scheduled"}
             </Typography>
             {statusSummary?.lastError && (
               <Typography sx={{ fontSize: 11, color: "#fbbf24", mt: 0.5, wordBreak: "break-word" }}>
@@ -1253,9 +1001,9 @@ export default function InstagramGrowthAgent() {
       {/* ── MODE SELECTOR TABS ── */}
       <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 1.5, mb: 3, borderBottom: "1px solid #e4e4e7", pb: 1.5 }}>
         <Button
-          variant={activeTab === "virat_kohli" ? "contained" : "outlined"}
-          onClick={() => setActiveTab("virat_kohli")}
-          startIcon={<EmojiEventsIcon sx={{ color: activeTab === "virat_kohli" ? "#eab308" : "inherit" }} />}
+          variant={activeTab === "claude_brain" ? "contained" : "outlined"}
+          onClick={() => setActiveTab("claude_brain")}
+          startIcon={<AutoAwesomeIcon sx={{ color: activeTab === "claude_brain" ? "#a855f7" : "#7e22ce" }} />}
           sx={{
             borderRadius: "12px",
             textTransform: "none",
@@ -1264,13 +1012,13 @@ export default function InstagramGrowthAgent() {
             px: 3,
             py: 1,
             width: { xs: "100%", sm: "auto" },
-            bgcolor: activeTab === "virat_kohli" ? "#09090b" : "transparent",
-            color: activeTab === "virat_kohli" ? "#ffffff" : "#09090b",
+            bgcolor: activeTab === "claude_brain" ? "#09090b" : "transparent",
+            color: activeTab === "claude_brain" ? "#ffffff" : "#09090b",
             borderColor: "#e4e4e7",
-            "&:hover": { bgcolor: activeTab === "virat_kohli" ? "#27272a" : "#f4f4f5" },
+            "&:hover": { bgcolor: activeTab === "claude_brain" ? "#27272a" : "#f4f4f5" },
           }}
         >
-          👑 Virat Kohli Quote & Song Agent
+          🧠 AI Brain &amp; Auto Reels {claudeStatus.connected ? "• Connected" : "• Setup"}
         </Button>
 
         <Button
@@ -1293,417 +1041,34 @@ export default function InstagramGrowthAgent() {
         >
           🌲 Direct Nature Reel Publisher
         </Button>
+
+        <Button
+          variant={activeTab === "audio_songs" ? "contained" : "outlined"}
+          onClick={() => setActiveTab("audio_songs")}
+          startIcon={<MusicNoteIcon />}
+          sx={{
+            borderRadius: "12px",
+            textTransform: "none",
+            fontWeight: 800,
+            fontSize: 14,
+            px: 3,
+            py: 1,
+            width: { xs: "100%", sm: "auto" },
+            bgcolor: activeTab === "audio_songs" ? "#09090b" : "transparent",
+            color: activeTab === "audio_songs" ? "#ffffff" : "#09090b",
+            borderColor: "#e4e4e7",
+            "&:hover": { bgcolor: activeTab === "audio_songs" ? "#27272a" : "#f4f4f5" },
+          }}
+        >
+          🎵 Looped Audio Library ({listedSongs.length})
+        </Button>
       </Box>
 
       {/* ════════════════════════════════════════════════════════════════════════════ */}
-      {/* ── TAB 1: 👑 VIRAT KOHLI GOOGLE IMAGE & SONG AGENT ── */}
+      {/* ── TAB 1: 🎵 AUDIO & LOOPED SONGS LIBRARY ── */}
       {/* ════════════════════════════════════════════════════════════════════════════ */}
-      {activeTab === "virat_kohli" && (
+      {activeTab === "audio_songs" && (
         <>
-          {/* 1. ⚡ 1-CLICK AUTONOMOUS RUN AGENT CARD */}
-          <Paper
-            sx={{
-              ...whiteCard,
-              mb: 3,
-              background: "linear-gradient(135deg, #09090b 0%, #18181b 100%)",
-              color: "#ffffff",
-              border: "1px solid #27272a",
-              boxShadow: "0 8px 24px rgba(0,0,0,0.15)",
-            }}
-          >
-            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: { xs: "flex-start", sm: "center" }, mb: 1.5, flexWrap: "wrap", gap: 1.5 }}>
-              <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5, minWidth: 0 }}>
-                <Box
-                  sx={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: "10px",
-                    bgcolor: "rgba(234, 179, 8, 0.15)",
-                    border: "1px solid rgba(234, 179, 8, 0.3)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    color: "#eab308",
-                    flexShrink: 0,
-                    mt: 0.3,
-                  }}
-                >
-                  <StarIcon />
-                </Box>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography sx={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 800, fontSize: { xs: 16, sm: 18 }, color: "#ffffff", wordBreak: "break-word" }}>
-                    Autonomous Virat Kohli 9:16 Reel Agent
-                  </Typography>
-                  <Typography sx={{ fontSize: { xs: 12, sm: 13 }, color: "#a1a1aa", wordBreak: "break-word" }}>
-                    1-Click engine: Browses Google Images, downloads high-res quote image, attaches your looped song, generates 9:16 vertical video reel, and publishes to Instagram with 100% accuracy.
-                  </Typography>
-                </Box>
-              </Box>
-
-              <Chip
-                label="⚡ 9:16 Video Reel Automation"
-                size="small"
-                sx={{ bgcolor: "#27272a", color: "#eab308", fontWeight: 800, fontSize: 11 }}
-              />
-            </Box>
-
-            <Box sx={{ mt: 2, pt: 2, borderTop: "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: { xs: "stretch", sm: "center" }, flexDirection: { xs: "column", sm: "row" }, gap: 2 }}>
-              <Box sx={{ display: "flex", gap: 1, flexDirection: "column", minWidth: 0 }}>
-                <Typography sx={{ fontSize: 12.5, color: "#d4d4d8", wordBreak: "break-word" }}>
-                  🔍 Search Target: <strong style={{ color: "#eab308" }}>"{searchQuery}"</strong>
-                </Typography>
-                <Typography sx={{ fontSize: 12.5, color: "#d4d4d8" }}>
-                  🎵 Active Looped Songs: <strong style={{ color: "#22c55e" }}>{listedSongs.filter((s) => s.active !== false).length} songs</strong>
-                </Typography>
-                <Typography sx={{ fontSize: 12, color: "#a1a1aa", wordBreak: "break-word" }}>
-                  🔁 Looping: {listedSongs.length === 0 ? "No songs (uses soundscape)" : listedSongs.length === 1 ? "1 Song (Repeats on every reel)" : `Cycles 1-by-1 across all ${listedSongs.length} songs`}
-                </Typography>
-              </Box>
-
-              <Button
-                variant="contained"
-                onClick={handleAutoRunAgent}
-                disabled={autoRunningAgent}
-                startIcon={autoRunningAgent ? <CircularProgress size={18} color="inherit" /> : <AutoAwesomeIcon sx={{ color: "#09090b" }} />}
-                sx={{
-                  borderRadius: "12px",
-                  textTransform: "none",
-                  fontWeight: 800,
-                  fontSize: { xs: 13.5, sm: 14.5 },
-                  px: { xs: 2, sm: 3.5 },
-                  py: 1.2,
-                  width: { xs: "100%", sm: "auto" },
-                  bgcolor: "#eab308",
-                  color: "#09090b",
-                  boxShadow: "0 4px 14px rgba(234, 179, 8, 0.4)",
-                  "&:hover": { bgcolor: "#facc15" },
-                }}
-              >
-                {autoRunningAgent ? (autoRunProgressText || "Agent Running...") : "⚡ Run Autonomous Agent & Publish 9:16 Reel"}
-              </Button>
-            </Box>
-          </Paper>
-
-          {/* 2. 🔍 GOOGLE BROWSER IMAGE & QUOTE EXPLORER */}
-          <Paper sx={{ ...whiteCard, mb: 3 }}>
-            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2, flexWrap: "wrap", gap: 1.5 }}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                <SearchIcon sx={{ color: "#09090b", fontSize: 24, flexShrink: 0 }} />
-                <Typography sx={{ ...titleStyle, fontSize: { xs: 17, sm: 19 } }}>
-                  Google Browser Image & Quote Explorer
-                </Typography>
-              </Box>
-              <Typography sx={{ fontSize: 12, color: "#71717a" }}>
-                Live image scraper with verified HD fallback
-              </Typography>
-            </Box>
-
-            <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 1.5, mb: 2 }}>
-              <TextField
-                size="small"
-                fullWidth
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="e.g. Virat Kohli quotes images, Virat Kohli motivation, King Kohli wallpaper..."
-                sx={field}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleSearchGoogle(searchQuery);
-                }}
-              />
-              <Button
-                variant="contained"
-                onClick={() => handleSearchGoogle(searchQuery)}
-                disabled={searchingGoogle}
-                startIcon={searchingGoogle ? <CircularProgress size={16} color="inherit" /> : <SearchIcon />}
-                sx={{
-                  borderRadius: "10px",
-                  textTransform: "none",
-                  fontWeight: 800,
-                  fontSize: 13.5,
-                  bgcolor: "#09090b",
-                  color: "#ffffff",
-                  px: 3,
-                  py: { xs: 1.2, sm: "auto" },
-                  width: { xs: "100%", sm: "auto" },
-                  whiteSpace: "nowrap",
-                  "&:hover": { bgcolor: "#27272a" },
-                }}
-              >
-                {searchingGoogle ? "Searching..." : "Search Google"}
-              </Button>
-            </Box>
-
-            {/* Quick Suggestion Chips */}
-            <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mb: 3 }}>
-              <Typography sx={{ fontSize: 11, color: "#71717a", alignSelf: "center", mr: 0.5 }}>Quick Searches:</Typography>
-              {[
-                "Virat Kohli quotes images",
-                "Virat Kohli aggressive motivation wallpaper",
-                "Virat Kohli MCG 82 celebration",
-                "King Kohli attitude quotes",
-                "Virat Kohli fitness and discipline",
-              ].map((q) => (
-                <Chip
-                  key={q}
-                  label={q}
-                  size="small"
-                  onClick={() => {
-                    setSearchQuery(q);
-                    handleSearchGoogle(q);
-                  }}
-                  sx={{
-                    bgcolor: searchQuery === q ? "#09090b" : "#f4f4f5",
-                    color: searchQuery === q ? "#ffffff" : "#3f3f46",
-                    fontWeight: 600,
-                    fontSize: 11,
-                    cursor: "pointer",
-                    "&:hover": { bgcolor: "#e4e4e7" },
-                  }}
-                />
-              ))}
-            </Box>
-
-            {/* Search Results Grid */}
-            {googleResults.length === 0 ? (
-              <Box sx={{ p: 4, textAlign: "center", bgcolor: "#fafafa", borderRadius: "12px", border: "1px dashed #e4e4e7" }}>
-                <Typography sx={{ color: "#71717a", fontSize: 14 }}>
-                  No images found. Type a query above and click <strong>Search Google</strong>.
-                </Typography>
-              </Box>
-            ) : (
-              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(4, 1fr)" }, gap: 2 }}>
-                {googleResults.map((item, idx) => {
-                  const isSelected = selectedKohliImage?.imageUrl === item.imageUrl;
-                  return (
-                    <Box
-                      key={idx}
-                      onClick={() => handleSelectImageForPost(item)}
-                      sx={{
-                        borderRadius: "12px",
-                        border: isSelected ? "2.5px solid #09090b" : "1px solid #e4e4e7",
-                        bgcolor: "#ffffff",
-                        overflow: "hidden",
-                        cursor: "pointer",
-                        transition: "all 0.2s ease",
-                        boxShadow: isSelected ? "0 4px 14px rgba(0,0,0,0.12)" : "0 1px 3px rgba(0,0,0,0.04)",
-                        "&:hover": { transform: "translateY(-3px)", boxShadow: "0 6px 18px rgba(0,0,0,0.08)" },
-                      }}
-                    >
-                      <Box sx={{ height: 170, bgcolor: "#09090b", overflow: "hidden", position: "relative" }}>
-                        <img
-                          src={item.thumbnailUrl || item.imageUrl}
-                          alt={item.title}
-                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                          onError={(e) => {
-                            e.target.src = "https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800";
-                          }}
-                        />
-                        {isSelected && (
-                          <Chip
-                            icon={<CheckCircleIcon sx={{ fontSize: "14px !important", color: "#ffffff !important" }} />}
-                            label="Selected"
-                            size="small"
-                            sx={{ position: "absolute", top: 8, right: 8, bgcolor: "#09090b", color: "#ffffff", fontWeight: 800, fontSize: 10 }}
-                          />
-                        )}
-                      </Box>
-                      <Box sx={{ p: 1.5 }}>
-                        <Typography sx={{ fontWeight: 800, fontSize: 12.5, color: "#09090b", mb: 0.5, noWrap: true }}>
-                          {item.topic || "King Kohli Quote"}
-                        </Typography>
-                        <Typography sx={{ fontSize: 11.5, color: "#52525b", fontStyle: "italic", height: 34, overflow: "hidden" }}>
-                          "{item.quote}"
-                        </Typography>
-                        <Button
-                          fullWidth
-                          size="small"
-                          variant={isSelected ? "contained" : "outlined"}
-                          sx={{
-                            mt: 1.5,
-                            borderRadius: "8px",
-                            textTransform: "none",
-                            fontWeight: 700,
-                            fontSize: 11,
-                            bgcolor: isSelected ? "#09090b" : "transparent",
-                            color: isSelected ? "#ffffff" : "#09090b",
-                            borderColor: "#d4d4d8",
-                          }}
-                        >
-                          {isSelected ? "✓ Active Selection" : "👑 Select for Reel"}
-                        </Button>
-                      </Box>
-                    </Box>
-                  );
-                })}
-              </Box>
-            )}
-          </Paper>
-
-          {/* 3. 📝 INTERACTIVE POST CUSTOMIZER & INSTAGRAM PUBLISHER */}
-          {selectedKohliImage && (
-            <Paper sx={{ ...whiteCard, mb: 3, border: "2px solid #09090b" }}>
-              <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2, flexWrap: "wrap", gap: 1 }}>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                  <CloudUploadIcon sx={{ color: "#09090b", fontSize: 24, flexShrink: 0 }} />
-                  <Typography sx={{ ...titleStyle, fontSize: { xs: 17, sm: 19 } }}>
-                    Post Studio · Instagram 9:16 Video Reel
-                  </Typography>
-                </Box>
-                <Chip label="9:16 Vertical Reel Mode" size="small" sx={{ bgcolor: "#22c55e", color: "#ffffff", fontWeight: 800, fontSize: 11 }} />
-              </Box>
-
-              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1.2fr" }, gap: 3 }}>
-                {/* Image Preview */}
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-                  <Box
-                    sx={{
-                      width: "100%",
-                      height: { xs: 280, sm: 380 },
-                      borderRadius: "12px",
-                      bgcolor: "#09090b",
-                      overflow: "hidden",
-                      border: "1px solid #e4e4e7",
-                      position: "relative",
-                    }}
-                  >
-                    <img
-                      src={selectedKohliImage.imageUrl}
-                      alt={selectedKohliImage.title}
-                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                    />
-                    <Box
-                      sx={{
-                        position: "absolute",
-                        bottom: 0,
-                        left: 0,
-                        right: 0,
-                        p: { xs: 1.5, sm: 2 },
-                        background: "linear-gradient(to top, rgba(0,0,0,0.85) 0%, transparent 100%)",
-                        color: "#ffffff",
-                      }}
-                    >
-                      <Typography sx={{ fontSize: { xs: 11, sm: 12 }, fontWeight: 700, color: "#eab308", textTransform: "uppercase" }}>
-                        {selectedTopicText}
-                      </Typography>
-                      <Typography sx={{ fontSize: { xs: 12.5, sm: 14 }, fontWeight: 700, fontStyle: "italic", mt: 0.5, wordBreak: "break-word" }}>
-                        "{selectedQuoteText}"
-                      </Typography>
-                    </Box>
-                  </Box>
-                </Box>
-
-                {/* Form Controls */}
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                  <Box>
-                    <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 0.8, flexWrap: "wrap", gap: 1 }}>
-                      <Typography sx={{ fontSize: 12, fontWeight: 700, color: "#09090b" }}>
-                        🎵 Attached Audio Track (Looped Songs)
-                      </Typography>
-                      {selectedSongId && (
-                        <Button
-                          size="small"
-                          onClick={() => {
-                            const found = listedSongs.find((s) => String(s._id) === String(selectedSongId));
-                            if (found) togglePlaySong(found);
-                          }}
-                          startIcon={
-                            isPlayingAudio && playingSongId === selectedSongId ? (
-                              <PauseIcon sx={{ color: "#eab308" }} />
-                            ) : (
-                              <PlayArrowIcon />
-                            )
-                          }
-                          sx={{
-                            textTransform: "none",
-                            fontSize: 11.5,
-                            fontWeight: 700,
-                            borderRadius: "8px",
-                            color: isPlayingAudio && playingSongId === selectedSongId ? "#eab308" : "#09090b",
-                            bgcolor: isPlayingAudio && playingSongId === selectedSongId ? "#09090b" : "#f4f4f5",
-                            px: 1.5,
-                            py: 0.4,
-                            "&:hover": { bgcolor: "#27272a", color: "#ffffff" },
-                          }}
-                        >
-                          {isPlayingAudio && playingSongId === selectedSongId ? "Pause Track" : "🎧 Listen to Track"}
-                        </Button>
-                      )}
-                    </Box>
-                    {listedSongs.length === 0 ? (
-                      <Alert severity="info" sx={{ borderRadius: "10px", fontSize: 12 }}>
-                        No manual songs added yet. Add a song below to enable custom audio looping for your reels!
-                      </Alert>
-                    ) : (
-                      <FormControl sx={field} fullWidth size="small">
-                        <Select
-                          value={selectedSongId || (listedSongs[0]?._id || "")}
-                          onChange={(e) => setSelectedSongId(e.target.value)}
-                        >
-                          {listedSongs.map((s) => (
-                            <MenuItem key={s._id} value={s._id}>
-                              🎵 {s.title} · {s.artist} ({s.genre})
-                            </MenuItem>
-                          ))}
-                        </Select>
-                      </FormControl>
-                    )}
-                  </Box>
-
-                  <TextField
-                    size="small"
-                    label="Quote Topic / Hook"
-                    value={selectedTopicText}
-                    onChange={(e) => setSelectedTopicText(e.target.value)}
-                    sx={field}
-                    fullWidth
-                  />
-
-                  <TextField
-                    label="Virat Kohli Quote Text"
-                    value={selectedQuoteText}
-                    onChange={(e) => setSelectedQuoteText(e.target.value)}
-                    multiline
-                    rows={2}
-                    sx={field}
-                    fullWidth
-                  />
-
-                  <TextField
-                    size="small"
-                    label="Viral Hashtags"
-                    value={customKohliHashtags}
-                    onChange={(e) => setCustomKohliHashtags(e.target.value)}
-                    sx={field}
-                    fullWidth
-                  />
-
-                  <Button
-                    variant="contained"
-                    onClick={handlePublishSelectedKohliPost}
-                    disabled={publishingKohliPost}
-                    startIcon={publishingKohliPost ? <CircularProgress size={20} color="inherit" /> : <SendIcon />}
-                    sx={{
-                      mt: 1,
-                      borderRadius: "12px",
-                      textTransform: "none",
-                      fontWeight: 800,
-                      fontSize: { xs: 14.5, sm: 16 },
-                      minHeight: 52,
-                      width: "100%",
-                      bgcolor: "#09090b",
-                      color: "#ffffff",
-                      boxShadow: "0 4px 14px rgba(0,0,0,0.15)",
-                      "&:hover": { bgcolor: "#27272a" },
-                    }}
-                  >
-                    {publishingKohliPost ? "Generating Reel & Publishing to Instagram..." : "🚀 Publish 9:16 Reel to Instagram"}
-                  </Button>
-                </Box>
-              </Box>
-            </Paper>
-          )}
-
-          {/* 4. 🎵 LISTED SONGS MANAGER */}
           <Paper sx={{ ...whiteCard, mb: 3 }}>
             <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2, flexWrap: "wrap", gap: 1.5 }}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
@@ -2203,7 +1568,7 @@ export default function InstagramGrowthAgent() {
         {publishedItems.length === 0 ? (
           <Box sx={{ p: 4, textAlign: "center", bgcolor: "#fafafa", borderRadius: "12px", border: "1px dashed #e4e4e7" }}>
             <Typography sx={{ color: "#71717a", fontSize: 14 }}>
-              No posts published yet. Use the <strong>👑 Virat Kohli Quote Agent</strong> above to publish your first post!
+              No posts published yet. Use the <strong>Upload Video &amp; Tags</strong> publisher above to publish your first Reel to Instagram &amp; YouTube!
             </Typography>
           </Box>
         ) : (
@@ -2226,7 +1591,7 @@ export default function InstagramGrowthAgent() {
                 <Box sx={{ minWidth: 0 }}>
                   <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1, flexWrap: "wrap", gap: 0.5 }}>
                     <Chip
-                      label={item.themeCategory || item.speaker || "Virat Kohli"}
+                      label={item.themeCategory || item.speaker || "Reel"}
                       size="small"
                       sx={{ bgcolor: "#09090b", color: "#ffffff", fontWeight: 700, fontSize: 10 }}
                     />
@@ -2415,6 +1780,397 @@ export default function InstagramGrowthAgent() {
           </Box>
         </Paper>
       )}
+
+      {/* ════════════════════════════════════════════════════════════════════════════ */}
+      {/* ── TAB 3: 🧠 CLAUDE AI BRAIN (INSTAGRAM REACH, NICHE & VIRAL ENGINE) ── */}
+      {/* ════════════════════════════════════════════════════════════════════════════ */}
+      {activeTab === "claude_brain" && (
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
+          <Paper sx={whiteCard}>
+            <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 2, mb: 2 }}>
+              <Box>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1.2, flexWrap: "wrap" }}>
+                  <Typography sx={{ ...titleStyle, fontSize: "1.2rem" }}>
+                    Claude AI Brain — Instagram Growth & Reach Architect
+                  </Typography>
+                  <Chip
+                    size="small"
+                    label={
+                      claudeStatus.connected
+                        ? `ACTIVE · ${claudeStatus.activeBrainLabel || claudeStatus.source}`
+                        : "SETUP AI BRAIN OR FREE GATEWAY"
+                    }
+                    sx={{
+                      fontWeight: 700,
+                      bgcolor: claudeStatus.connected ? "#dcfce7" : "#fef3c7",
+                      color: claudeStatus.connected ? "#166534" : "#92400e",
+                    }}
+                  />
+                </Box>
+                <Typography sx={{ fontSize: "0.85rem", color: "#71717a", mt: 0.4 }}>
+                  Shares your central AI Brain (Anthropic / OmniRoute / FreeLLMAPI / Free Keys) with the YouTube Agent. Enable AI optimization for captions, hooks, hashtags, and reach strategy.
+                </Typography>
+              </Box>
+              <Button
+                variant="contained"
+                startIcon={<VpnKeyIcon />}
+                onClick={() => setClaudeModalOpen(true)}
+                sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700, bgcolor: "#09090b" }}
+              >
+                Antigravity & AI Brain
+              </Button>
+            </Box>
+
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr 1fr" }, gap: 2, mb: 2 }}>
+              <TextField
+                label="Instagram Niche"
+                value={config.niche || ""}
+                onChange={(e) => setConfig((p) => ({ ...p, niche: e.target.value }))}
+                sx={field}
+                fullWidth
+              />
+              <TextField
+                label="Target Audience"
+                value={config.targetAudience || ""}
+                onChange={(e) => setConfig((p) => ({ ...p, targetAudience: e.target.value }))}
+                sx={field}
+                fullWidth
+              />
+              <TextField
+                label="Brand Voice"
+                value={config.brandVoice || ""}
+                onChange={(e) => setConfig((p) => ({ ...p, brandVoice: e.target.value }))}
+                sx={field}
+                fullWidth
+              />
+            </Box>
+
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr 1fr" }, gap: 2, mb: 2 }}>
+              <FormControl fullWidth sx={field}>
+                <InputLabel>Daily 12:00 PM Autonomous Mode</InputLabel>
+                <Select
+                  label="Daily 12:00 PM Autonomous Mode"
+                  value={config.agentPersona || "ai_viral_pro"}
+                  onChange={(e) => setConfig((p) => ({ ...p, agentPersona: e.target.value }))}
+                >
+                  <MenuItem value="ai_viral_pro">⚡ Pro 9:16 Viral Reels (Antigravity + Ken Burns + Progress Bar)</MenuItem>
+                </Select>
+              </FormControl>
+              <TextField
+                label="Reference Channel URL (Pattern Study)"
+                value={config.referenceChannelUrl || "https://www.youtube.com/@MrBeast"}
+                onChange={(e) => setConfig((p) => ({ ...p, referenceChannelUrl: e.target.value }))}
+                sx={field}
+                fullWidth
+              />
+              <TextField
+                label="Daily Publish Time (IST HH:mm)"
+                value={config.dailyPostTime || "12:00"}
+                onChange={(e) => setConfig((p) => ({ ...p, dailyPostTime: e.target.value }))}
+                sx={field}
+                fullWidth
+              />
+            </Box>
+
+            <TextField
+              label="Content Pillars (comma separated)"
+              placeholder="e.g., Discipline Reels, Match Breakdown Quotes, High-Impact Stories"
+              value={igPillarsText}
+              onChange={(e) => setIgPillarsText(e.target.value)}
+              sx={{ ...field, mb: 2 }}
+              fullWidth
+            />
+
+            <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 2 }}>
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2 }}>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={Boolean(config.claudeEnabled)}
+                      onChange={(e) => setConfig((p) => ({ ...p, claudeEnabled: e.target.checked }))}
+                    />
+                  }
+                  label="Use AI Hook/Caption Enhancement"
+                />
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={config.proViralMode !== false}
+                      onChange={(e) => setConfig((p) => ({ ...p, proViralMode: e.target.checked }))}
+                    />
+                  }
+                  label="Pro 9:16 FFmpeg Effects & Kinetic Captions"
+                />
+              </Box>
+              <Button
+                variant="contained"
+                disabled={savingIgClaudeConfig}
+                onClick={async () => {
+                  setSavingIgClaudeConfig(true);
+                  try {
+                    const pillars = igPillarsText.split(",").map((s) => s.trim()).filter(Boolean);
+                    const res = await fetch(`${server}/api/instagram-agent/config`, {
+                      method: "PUT",
+                      headers: authHeaders(),
+                      body: JSON.stringify({
+                        niche: config.niche,
+                        targetAudience: config.targetAudience,
+                        brandVoice: config.brandVoice,
+                        agentPersona: config.agentPersona || "ai_viral_pro",
+                        dailyPostTime: config.dailyPostTime || "12:00",
+                        referenceChannelUrl: config.referenceChannelUrl || "https://www.youtube.com/@MrBeast",
+                        proViralMode: config.proViralMode !== false,
+                        claudeEnabled: Boolean(config.claudeEnabled),
+                        claudeModel: claudeStatus.model || config.claudeModel,
+                        contentPillars: pillars,
+                      }),
+                    });
+                    if (!res.ok) throw new Error("Failed to save AI Instagram settings.");
+                    notify("Instagram Daily Pro Reels & AI settings saved!", "success");
+                    await load();
+                  } catch (err) {
+                    notify(err.message, "error");
+                  } finally {
+                    setSavingIgClaudeConfig(false);
+                  }
+                }}
+                sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700, bgcolor: "#09090b" }}
+              >
+                {savingIgClaudeConfig ? "Saving..." : "Save Instagram Brain Settings"}
+              </Button>
+            </Box>
+
+            {/* 1-Click Pro 9:16 Viral Reel Generator inside Instagram Agent */}
+            <Box sx={{ mt: 2.5, pt: 2, borderTop: "1px solid #e4e4e7", display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 1.5 }}>
+              <Typography sx={{ fontSize: "0.84rem", color: "#52525b" }}>
+                Generate a full 4-scene Pro 9:16 Viral Reel (Ken Burns motion, progress bar, kinetic captions &amp; looped music) directly in Instagram Agent:
+              </Typography>
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+                <Button
+                  variant="outlined"
+                  disabled={runningProReel}
+                  onClick={async () => {
+                    setRunningProReel(true);
+                    try {
+                      const res = await fetch(`${server}/api/instagram-agent/claude/pro-reel-now`, {
+                        method: "POST",
+                        headers: authHeaders(),
+                        body: JSON.stringify({ topicHint: igTopicHint, publishNow: false }),
+                      });
+                      const payload = await res.json();
+                      if (!res.ok || !payload.success) throw new Error(payload.error || "Pro Reel render failed.");
+                      setProReelResult(payload);
+                      notify(payload.message || "Pro 9:16 Reel ready in Queue!", "success");
+                      await load();
+                    } catch (err) {
+                      notify(err.message, "error");
+                    } finally {
+                      setRunningProReel(false);
+                    }
+                  }}
+                  sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700, borderColor: "#09090b", color: "#09090b" }}
+                >
+                  {runningProReel ? "Rendering Pro Reel..." : "Render Pro Reel Draft"}
+                </Button>
+                <Button
+                  variant="contained"
+                  disabled={runningProReel}
+                  onClick={async () => {
+                    setRunningProReel(true);
+                    try {
+                      const res = await fetch(`${server}/api/instagram-agent/claude/pro-reel-now`, {
+                        method: "POST",
+                        headers: authHeaders(),
+                        body: JSON.stringify({ topicHint: igTopicHint, publishNow: true }),
+                      });
+                      const payload = await res.json();
+                      if (!res.ok || !payload.success) throw new Error(payload.error || "Pro Reel publish failed.");
+                      setProReelResult(payload);
+                      notify(payload.message || "Pro 9:16 Reel published live to Instagram!", "success");
+                      await load();
+                    } catch (err) {
+                      notify(err.message, "error");
+                    } finally {
+                      setRunningProReel(false);
+                    }
+                  }}
+                  sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700, bgcolor: "#09090b" }}
+                >
+                  {runningProReel ? "Publishing..." : "⚡ Pro-Edit & Publish Reel Live"}
+                </Button>
+              </Box>
+            </Box>
+            {proReelResult?.content?.assetUrl && (
+              <Box sx={{ mt: 2, p: 2, borderRadius: "12px", bgcolor: "#fafafa", border: "1px solid #e4e4e7" }}>
+                <Typography sx={{ fontWeight: 700, fontSize: "0.9rem", mb: 1 }}>
+                  Latest Pro Reel: {proReelResult.content.topic} ({proReelResult.content.status?.toUpperCase()})
+                </Typography>
+                <video src={proReelResult.content.assetUrl} controls style={{ maxHeight: "280px", borderRadius: "8px" }} />
+              </Box>
+            )}
+          </Paper>
+
+          {/* 1-Week AI Video Clipper (Long Video -> 7 Daily Pro 9:16 Clips) */}
+          <WeeklyAiClipperCard defaultNiche={config.niche} onCompleted={load} notify={notify} />
+
+          {/* Audience Likes & Reach Intelligence */}
+          <Paper sx={whiteCard}>
+            <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 2, mb: 2 }}>
+              <Box>
+                <Typography sx={{ ...titleStyle, fontSize: "1.12rem" }}>
+                  Instagram Audience Likes & Reach Diagnosis
+                </Typography>
+                <Typography sx={{ fontSize: "0.84rem", color: "#71717a" }}>
+                  Claude audits your recent Instagram Reels, saves/shares & engagement to map what triggers Explore/Reels reach.
+                </Typography>
+              </Box>
+              <Button
+                variant="contained"
+                startIcon={analyzingIgReach ? <CircularProgress size={16} color="inherit" /> : <TrendingUpIcon />}
+                disabled={analyzingIgReach}
+                onClick={async () => {
+                  setAnalyzingIgReach(true);
+                  try {
+                    const res = await fetch(`${server}/api/instagram-agent/claude/analyze-reach`, {
+                      method: "POST",
+                      headers: authHeaders(),
+                      body: JSON.stringify({ niche: config.niche, goal: igGoalInput }),
+                    });
+                    const payload = await res.json();
+                    if (!res.ok || !payload.success) throw new Error(payload.error || "Reach analysis failed.");
+                    notify(
+                      payload.playbook?.usedClaude
+                        ? "Claude analyzed your Instagram audience & reach playbook!"
+                        : "Reach blueprint generated in preview mode (add Claude key for live AI).",
+                      payload.playbook?.usedClaude ? "success" : "info"
+                    );
+                    await load();
+                  } catch (err) {
+                    notify(err.message, "error");
+                  } finally {
+                    setAnalyzingIgReach(false);
+                  }
+                }}
+                sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700, bgcolor: "#09090b" }}
+              >
+                {analyzingIgReach ? "Analyzing Reach..." : "Analyze Instagram Reach With Claude"}
+              </Button>
+            </Box>
+
+            <TextField
+              label="Growth Goal for Claude"
+              value={igGoalInput}
+              onChange={(e) => setIgGoalInput(e.target.value)}
+              sx={{ ...field, mb: 2 }}
+              fullWidth
+            />
+
+            {config.claudePlaybook && (
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                <Alert severity={config.claudePlaybook.usedClaude || config.claudePlaybook.usedLiveAI ? "success" : "info"} sx={{ borderRadius: "12px" }}>
+                  <strong>Playbook ({config.claudePlaybook.provider || "Claude"}):</strong> {config.claudePlaybook.audienceLikesSummary}
+                </Alert>
+                <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 2 }}>
+                  <Box sx={{ p: 2, borderRadius: "12px", bgcolor: "#f0fdf4", border: "1px solid #bbf7d0" }}>
+                    <Typography sx={{ fontWeight: 800, color: "#166534", mb: 0.8 }}>Top Reach Drivers</Typography>
+                    {(config.claudePlaybook.reachDrivers || []).map((d, idx) => (
+                      <Typography key={idx} sx={{ fontSize: "0.84rem", color: "#14532d", mb: 0.5 }}>• {d}</Typography>
+                    ))}
+                  </Box>
+                  <Box sx={{ p: 2, borderRadius: "12px", bgcolor: "#fef2f2", border: "1px solid #fecaca" }}>
+                    <Typography sx={{ fontWeight: 800, color: "#991b1b", mb: 0.8 }}>Patterns Killing Reach</Typography>
+                    {(config.claudePlaybook.avoidPatterns || []).map((d, idx) => (
+                      <Typography key={idx} sx={{ fontSize: "0.84rem", color: "#7f1d1d", mb: 0.5 }}>• {d}</Typography>
+                    ))}
+                  </Box>
+                </Box>
+              </Box>
+            )}
+          </Paper>
+
+          {/* 1-Click Viral Reel Strategy Generator */}
+          <Paper sx={whiteCard}>
+            <Typography sx={{ ...titleStyle, fontSize: "1.12rem", mb: 1.5 }}>
+              Claude 1-Click Reel Strategy & Post Studio Auto-Fill
+            </Typography>
+            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, mb: 2 }}>
+              <TextField
+                label="Optional Topic Angle (leave blank for #1 viral pick)"
+                value={igTopicHint}
+                onChange={(e) => setIgTopicHint(e.target.value)}
+                sx={{ ...field, flex: 1, minWidth: "240px" }}
+              />
+              <Button
+                variant="contained"
+                startIcon={generatingIgStrategy ? <CircularProgress size={16} color="inherit" /> : <AutoAwesomeIcon />}
+                disabled={generatingIgStrategy}
+                onClick={async () => {
+                  setGeneratingIgStrategy(true);
+                  try {
+                    const res = await fetch(`${server}/api/instagram-agent/claude/generate-strategy`, {
+                      method: "POST",
+                      headers: authHeaders(),
+                      body: JSON.stringify({
+                        niche: config.niche,
+                        topicHint: igTopicHint,
+                        mediaType: "reel",
+                      }),
+                    });
+                    const payload = await res.json();
+                    if (!res.ok || !payload.success) throw new Error(payload.error || "Strategy generation failed.");
+                    setIgGeneratedPackage(payload.package);
+                    notify(`Generated strategy "${payload.package?.topic}"!`, "success");
+                  } catch (err) {
+                    notify(err.message, "error");
+                  } finally {
+                    setGeneratingIgStrategy(false);
+                  }
+                }}
+                sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700, bgcolor: "#09090b", px: 3 }}
+              >
+                {generatingIgStrategy ? "Generating..." : "Generate Viral Reel Package"}
+              </Button>
+            </Box>
+
+            {igGeneratedPackage && (
+              <Box sx={{ p: 2.5, borderRadius: "12px", border: "1px solid #e4e4e7", bgcolor: "#fafafa" }}>
+                <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 1, mb: 1.5 }}>
+                  <Typography sx={{ fontWeight: 800, fontSize: "1rem" }}>{igGeneratedPackage.topic}</Typography>
+                  <Chip size="small" label={`Viral Score: ${igGeneratedPackage.viralScore || 9.0}/10`} sx={{ fontWeight: 700, bgcolor: "#dcfce7", color: "#166534" }} />
+                </Box>
+                <Typography sx={{ fontSize: "0.86rem", mb: 0.8 }}><strong>Hook:</strong> {igGeneratedPackage.hook}</Typography>
+                <Typography sx={{ fontSize: "0.86rem", mb: 0.8 }}><strong>9:16 Overlay Quote:</strong> "{igGeneratedPackage.quote}"</Typography>
+                <Typography sx={{ fontSize: "0.84rem", whiteSpace: "pre-wrap", color: "#3f3f46", mb: 1.2 }}>
+                  <strong>Caption:</strong>{"\n"}{igGeneratedPackage.caption}
+                </Typography>
+                <Typography sx={{ fontSize: "0.8rem", color: "#52525b", mb: 2 }}>
+                  <strong>Hashtags:</strong> {Array.isArray(igGeneratedPackage.hashtags) ? igGeneratedPackage.hashtags.join(" ") : igGeneratedPackage.hashtags}
+                </Typography>
+                <Button
+                  variant="outlined"
+                  onClick={() => {
+                    const txt = `${igGeneratedPackage.caption || ""}\n\n${Array.isArray(igGeneratedPackage.hashtags) ? igGeneratedPackage.hashtags.join(" ") : ""}`.trim();
+                    navigator.clipboard?.writeText(txt);
+                    notify("Copied AI Hook, Caption & Hashtags!", "success");
+                  }}
+                  sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700, borderColor: "#09090b", color: "#09090b" }}
+                >
+                  Copy Caption &amp; Tags
+                </Button>
+              </Box>
+            )}
+          </Paper>
+        </Box>
+      )}
+
+      {/* Shared AI Brain & Free Multi-Provider Gateway Dialog */}
+      <AiBrainConnectDialog
+        open={claudeModalOpen}
+        onClose={() => setClaudeModalOpen(false)}
+        claudeStatus={claudeStatus}
+        onUpdated={load}
+        notify={notify}
+      />
 
       {/* Snackbar Notification */}
       <Snackbar

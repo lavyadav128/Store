@@ -29,19 +29,18 @@ import { upload, cloudinary } from "../../../config/cloudinary.js";
 import { NATURE_THEMES } from "../services/natureThemes.js";
 import { analyzeAudiencePreferences, getChannelGrowthAnalysis } from "../services/growthOptimizer.js";
 import {
-  searchGoogleKohliImages,
-  createViratKohliDraft,
-  autoRunViratKohliAgent,
-  getNextLoopedSong,
-  VIRAT_KOHLI_QUOTES,
-} from "../services/viratKohliSearch.service.js";
-import {
   createDailyDrafts,
   getISTDayBounds,
   getISTScheduledDate,
 } from "../services/instagramScheduler.service.js";
 import { publishDueContent } from "../services/instagramAgent.service.js";
 import { DEFAULT_SONGS } from "../schema/InstagramAgentConfig.model.js";
+import {
+  analyzeAudienceAndReach,
+  generateInstagramClaudePackage,
+  getClaudeStatus,
+} from "../../../shared/services/claudeGrowthBrain.js";
+import { createAndRenderInstagramProReel } from "../../../shared/services/dualViralSync.service.js";
 
 // Dedicated disk storage for video reels (avoids RAM limits on free tier servers)
 const videoDiskStorage = multer.diskStorage({
@@ -79,7 +78,6 @@ const audioUpload = multer({
 });
 
 const router = express.Router();
-const kohliPublishJobs = new Map();
 export const instagramWebhookRouter = express.Router();
 
 // Keep all management APIs behind admin auth; the Meta webhook uses its own router.
@@ -182,18 +180,7 @@ router.get("/cloudinary/signature", async (_req, res) => {
   }
 });
 
-// Public Search & Read-Only Listed Songs (Accessible immediately by dashboard)
-router.post("/search-google-quotes", async (req, res) => {
-  try {
-    const { query = "Virat Kohli quotes wallpapers", limit = 16 } = req.body;
-    const results = await searchGoogleKohliImages(query, Number(limit) || 16);
-    res.json({ success: true, count: results.length, results, defaultQuotes: VIRAT_KOHLI_QUOTES });
-  } catch (error) {
-    console.error("[Search Google Quotes Error]:", error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
+// Listed Songs (Accessible immediately by dashboard)
 router.get("/listed-songs", async (_req, res) => {
   try {
     const config = await getInstagramConfig();
@@ -201,12 +188,6 @@ router.get("/listed-songs", async (_req, res) => {
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
-});
-
-router.get("/kohli-publish-jobs/:jobId", (req, res) => {
-  const job = kohliPublishJobs.get(req.params.jobId);
-  if (!job) return res.status(404).json({ success: false, error: "Publish job not found or expired." });
-  return res.json({ success: true, job });
 });
 
 // Direct Audio File Upload from PC / Mobile (.mp3, .wav, .m4a, .aac, .ogg)
@@ -329,62 +310,6 @@ router.patch("/listed-songs/:id/toggle", async (req, res) => {
   }
 });
 
-// Create Post from selected Google image + Listed Song
-router.post("/create-virat-kohli-post", async (req, res) => {
-  try {
-    const { imageUrl, quote, topic, song, customCaption, customHashtags, publishImmediately = false } = req.body;
-    if (!imageUrl) {
-      return res.status(400).json({ error: "Image URL is required." });
-    }
-
-    if (publishImmediately) {
-      const jobId = randomUUID();
-      kohliPublishJobs.set(jobId, { status: "generating", message: "Generating the Reel and preparing its audio." });
-      res.status(202).json({ success: true, jobId, message: "Reel generation and publishing started." });
-      setImmediate(async () => {
-        try {
-          const draft = await createViratKohliDraft({ imageUrl, quote, topic, song, customCaption, customHashtags, status: "ready" });
-          kohliPublishJobs.set(jobId, { status: "publishing", contentId: String(draft._id), message: "Reel generated. Instagram is processing the upload." });
-          const published = await publishContent(draft);
-          kohliPublishJobs.set(jobId, { status: "published", contentId: String(published._id), message: "Reel published successfully." });
-        } catch (publishError) {
-          console.error(`[Instagram Async Publish Error] ${jobId}:`, publishError);
-          kohliPublishJobs.set(jobId, { status: "failed", error: publishError.message || "Instagram publish failed." });
-        }
-      });
-      const cleanup = setTimeout(() => kohliPublishJobs.delete(jobId), 60 * 60 * 1000);
-      cleanup.unref?.();
-      return;
-    }
-
-    const draft = await createViratKohliDraft({
-      imageUrl,
-      quote,
-      topic,
-      song,
-      customCaption,
-      customHashtags,
-      status: "ready",
-    });
-
-    res.json({ success: true, content: draft, message: "Draft created successfully!" });
-  } catch (error) {
-    console.error("[Create Virat Kohli Post Error]:", error);
-    res.status(400).json({ error: error.message });
-  }
-});
-
-// Autonomous 1-Click Agent Execution
-router.post("/auto-run-virat-kohli", async (req, res) => {
-  try {
-    const result = await autoRunViratKohliAgent();
-    res.json(result);
-  } catch (error) {
-    console.error("[Auto-Run Virat Kohli Agent Error]:", error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
 // Autonomous Status Summary: live running state, loop index, scheduled times
 router.get("/status-summary", async (_req, res) => {
   try {
@@ -395,15 +320,6 @@ router.get("/status-summary", async (_req, res) => {
       status: "published",
       "audioTrack.audioUrl": { $ne: "" },
     });
-    const latestAthletePost = await InstagramContent.findOne({
-      createdBy: "agent",
-      status: "published",
-      speaker: { $in: ["Virat Kohli", "Cristiano Ronaldo"] },
-    }).sort({ publishedAt: -1, createdAt: -1 }).select({ speaker: 1 }).lean();
-    const nextAthlete = latestAthletePost?.speaker === "Virat Kohli" ? "Cristiano Ronaldo" : "Virat Kohli";
-    const athleteMode = config.agentPersona === "virat_kohli_inspiration"
-      || config.searchTopic?.toLowerCase().includes("virat")
-      || config.searchTopic?.toLowerCase().includes("ronaldo");
     const currentSongIndex = activeSongs.length > 0 ? (pastCount % activeSongs.length) : 0;
     const nextSongIndex = activeSongs.length > 0 ? ((pastCount + 1) % activeSongs.length) : 0;
 
@@ -424,8 +340,7 @@ router.get("/status-summary", async (_req, res) => {
       success: true,
       running: Boolean(config.running),
       dailyPostTime: config.dailyPostTime || "12:00",
-      postsPerDay: athleteMode ? 1 : (config.postsPerDay || 1),
-      nextAthlete,
+      postsPerDay: config.postsPerDay || 1,
       lastError: config.lastError || "",
       totalSongs: activeSongs.length,
       currentSong: activeSongs[currentSongIndex] || null,
@@ -434,7 +349,7 @@ router.get("/status-summary", async (_req, res) => {
       scheduledNext,
       lastStartedAt: config.lastStartedAt,
       lastStoppedAt: config.lastStoppedAt,
-      agentPersona: config.agentPersona || "virat_kohli_inspiration",
+      agentPersona: config.agentPersona || "ai_viral_pro",
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -446,7 +361,7 @@ router.post("/start", async (_req, res) => {
   try {
     const config = await getInstagramConfig();
     if (!config.niche) {
-      config.niche = "Virat Kohli Motivation & Cricket Inspiration";
+      config.niche = "High-Retention Viral Shorts & Reels";
     }
     if (!accountConfigured()) {
       return res.status(400).json({
@@ -495,11 +410,12 @@ router.post("/stop", async (_req, res) => {
 
 router.get("/overview", async (_req, res) => {
   try {
-    const [config, content, promotions, activities] = await Promise.all([
+    const [config, content, promotions, activities, claudeStatus] = await Promise.all([
       getInstagramConfig(),
       InstagramContent.find().sort({ createdAt: -1 }).limit(30),
       InstagramBrandRequest.find().sort({ createdAt: -1 }).limit(20),
       InstagramActivity.find().sort({ createdAt: -1 }).limit(30),
+      getClaudeStatus(),
     ]);
 
     let account;
@@ -529,6 +445,7 @@ router.get("/overview", async (_req, res) => {
       content,
       promotions,
       activities,
+      claudeStatus,
       apiConfigured: accountConfigured(),
     });
   } catch (error) {
@@ -697,6 +614,11 @@ router.put("/config", async (req, res) => {
     "autoReplyMessages",
     "agentPersona",
     "searchTopic",
+    "claudeEnabled",
+    "claudeModel",
+    "contentPillars",
+    "proViralMode",
+    "referenceChannelUrl",
   ];
   const updates = Object.fromEntries(
     allowed.filter((key) => req.body[key] !== undefined).map((key) => [key, req.body[key]])
@@ -913,6 +835,110 @@ router.patch("/promotions/:id", async (req, res) => {
     requestId: String(item._id),
   });
   res.json(item);
+});
+
+// ==================== CLAUDE AI BRAIN ROUTES (INSTAGRAM) ====================
+
+router.get("/claude/status", async (_req, res) => {
+  try {
+    const status = await getClaudeStatus();
+    return res.json({ success: true, ...status });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post("/claude/analyze-reach", async (req, res) => {
+  try {
+    const config = await getInstagramConfig();
+    if (req.body?.niche !== undefined) {
+      config.niche = String(req.body.niche || "").trim();
+    }
+    const recentItems = await InstagramContent.find().sort({ createdAt: -1 }).limit(18).lean();
+    let account = null;
+    if (accountConfigured()) {
+      try {
+        account = await getAccountSnapshot();
+      } catch (_) {}
+    }
+
+    const playbook = await analyzeAudienceAndReach({
+      platform: "instagram",
+      niche: req.body?.niche ?? config.niche,
+      targetAudience: req.body?.targetAudience ?? config.targetAudience,
+      channelProfile: account || { niche: config.niche, agentPersona: config.agentPersona },
+      recentItems: recentItems.map((i) => ({
+        topic: i.topic,
+        quote: i.quote,
+        type: i.type,
+        status: i.status,
+        likesCount: i.likesCount,
+        commentsCount: i.commentsCount,
+        viewsCount: i.viewsCount,
+        savesCount: i.savesCount,
+      })),
+      customGoal: req.body?.goal || "Maximize Reels reach, saves, shares & follower growth with Claude",
+    });
+
+    config.claudePlaybook = { ...playbook, analyzedAt: new Date().toISOString() };
+    config.lastOptimizedAt = new Date();
+    await config.save();
+
+    await logInstagramActivity(
+      "claude_reach_analysis",
+      `Claude AI Brain analyzed Instagram audience likes & reach (${playbook.provider}).`
+    );
+
+    return res.json({ success: true, playbook: config.claudePlaybook, config });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post("/claude/generate-strategy", async (req, res) => {
+  try {
+    const config = await getInstagramConfig();
+    const pkg = await generateInstagramClaudePackage({
+      niche: req.body?.niche ?? config.niche,
+      targetAudience: req.body?.targetAudience ?? config.targetAudience,
+      brandVoice: req.body?.brandVoice ?? config.brandVoice,
+      contentPillars: Array.isArray(req.body?.contentPillars)
+        ? req.body.contentPillars
+        : config.contentPillars || [],
+      recentPosts: await InstagramContent.find().sort({ createdAt: -1 }).limit(12).lean(),
+      playbook: config.claudePlaybook,
+      topicHint: req.body?.topicHint || "",
+      mediaType: req.body?.mediaType || "reel",
+    });
+
+    await logInstagramActivity(
+      "claude_strategy_generated",
+      `Claude Brain generated viral ${req.body?.mediaType || "reel"} strategy: "${pkg.topic || "Untitled"}" (Score: ${pkg.viralScore || "-"}/10).`
+    );
+
+    return res.json({ success: true, package: pkg });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post("/claude/pro-reel-now", async (req, res) => {
+  try {
+    const result = await createAndRenderInstagramProReel({
+      topicHint: req.body?.topicHint || "",
+      publishNow: Boolean(req.body?.publishNow),
+      createdBy: "admin",
+    });
+    return res.status(201).json({
+      success: true,
+      ...result,
+      message: result.published
+        ? `Pro 9:16 Reel "${result.content?.topic}" rendered and published live to Instagram!`
+        : `Pro 9:16 Reel "${result.content?.topic}" rendered and saved as ready in Instagram Queue!`,
+    });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message });
+  }
 });
 
 export default router;

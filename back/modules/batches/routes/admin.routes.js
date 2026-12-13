@@ -11,8 +11,6 @@ import PaymentAttempt from "../../revenue-recovery/schema/PaymentAttempt.model.j
 import FailedPayment from "../../revenue-recovery/schema/FailedPayment.model.js";
 import RecoveryOffer from "../../revenue-recovery/schema/RecoveryOffer.model.js";
 import CommerceAudit from "../../commerce/schema/CommerceAudit.model.js";
-import analyticsDataService from "../../analytics/services/analyticsData.service.js";
-import mlEngineService from "../../analytics/services/mlEngine.service.js";
 import { clearCache } from "../../../shared/middleware/cache.js";
 
 const router = express.Router();
@@ -226,9 +224,7 @@ router.delete("/users/:id", adminAuth, async (req, res) => {
       ]);
     }
 
-    // 8. Safely clear all server-side analytics & response caches so model retrains on genuine remaining students
-    try { analyticsDataService.clearCache(); } catch (_) {}
-    try { mlEngineService.clearCache(); } catch (_) {}
+    // 8. Safely clear server-side response caches
     try { await clearCache("*"); } catch (_) {}
 
     console.log(`[ADMIN] Cascade deleted student "${displayName}" (${userIdStr || username || email}) across all MongoDB collections.`);

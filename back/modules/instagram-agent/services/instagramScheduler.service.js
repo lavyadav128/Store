@@ -8,28 +8,13 @@ import {
   logInstagramActivity,
   publishDueContent,
   publishContent,
-  getQuoteFingerprint,
 } from "./instagramAgent.service.js";
 import { analyzeAudiencePreferences } from "./growthOptimizer.js";
-import {
-  createAthleteDraft,
-  getNextLoopedSong,
-  getUniqueViratKohliQuoteImage,
-  getUniqueRonaldoQuoteImage,
-} from "./viratKohliSearch.service.js";
+import { createAndRenderInstagramProReel } from "../../../shared/services/dualViralSync.service.js";
 
 let scheduled = false;
 let isCreatingDrafts = false;
 const DAILY_GENERATION_RETRY_DELAY_MS = 30 * 60 * 1000;
-
-async function getNextAthleteForDailyPost() {
-  const lastPost = await InstagramContent.findOne({
-    createdBy: 'agent',
-    status: 'published',
-    speaker: { $in: ['Virat Kohli', 'Cristiano Ronaldo'] },
-  }).sort({ publishedAt: -1, createdAt: -1 }).select({ speaker: 1 }).lean();
-  return lastPost?.speaker === 'Virat Kohli' ? 'Cristiano Ronaldo' : 'Virat Kohli';
-}
 
 // IST offset is UTC+5:30 (+330 minutes = 19,800,000 ms)
 export const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
@@ -110,27 +95,27 @@ export async function createDailyDrafts() {
 
     const { startOfDayIST, endOfDayIST } = getISTDayBounds();
 
-    // 1. Purge / cancel any stale pending drafts created before today's IST day start
+    // 1. Purge / cancel any genuinely stale past pending drafts (keep future-scheduled weekly clips untouched!)
     await InstagramContent.updateMany(
       {
         createdBy: "agent",
         status: { $in: ["ready", "scheduled"] },
-        createdAt: { $lt: startOfDayIST },
+        $or: [
+          { scheduledFor: null, createdAt: { $lt: startOfDayIST } },
+          { scheduledFor: { $lt: startOfDayIST } },
+        ],
       },
       { $set: { status: "failed", error: "Stale draft from previous day cancelled." } }
     ).catch(() => {});
 
-    // 2. Fast check: Count already published posts for today in IST
+    // 2. Check already published OR already scheduled/ready items for today IST (including Weekly Clips!)
     const publishedToday = await InstagramContent.countDocuments({
-      createdBy: "agent",
       status: "published",
       publishedAt: { $gte: startOfDayIST, $lte: endOfDayIST },
     });
 
-    const athletePersona = config.agentPersona === "virat_kohli_inspiration"
-      || config.searchTopic?.toLowerCase().includes("virat")
-      || config.searchTopic?.toLowerCase().includes("ronaldo");
-    const postsPerDay = athletePersona ? 1 : (config.postsPerDay || 1);
+    const isProViralPersona = config.agentPersona === "ai_viral_pro" || config.proViralMode !== false;
+    const postsPerDay = config.postsPerDay || 1;
     const missing = Math.max(0, postsPerDay - publishedToday);
     if (missing <= 0) return;
 
@@ -139,12 +124,14 @@ export async function createDailyDrafts() {
     const now = Date.now();
     const isOverdue = now >= scheduledTime.getTime();
 
-    // 3. Check for any valid drafts created TODAY
+    // 3. Check for any valid drafts scheduled for OR created TODAY (preserving 7-day clipped batch!)
     const todaysDrafts = await InstagramContent.find({
-      createdBy: "agent",
       status: { $in: ["ready", "scheduled"] },
-      createdAt: { $gte: startOfDayIST },
       assetUrl: { $ne: "" },
+      $or: [
+        { scheduledFor: { $gte: startOfDayIST, $lte: endOfDayIST } },
+        { createdBy: "agent", scheduledFor: null, createdAt: { $gte: startOfDayIST } },
+      ],
     }).sort({ scheduledFor: 1 });
 
     // If overdue and today's drafts exist, publish them immediately
@@ -178,69 +165,17 @@ export async function createDailyDrafts() {
     config.dailyGenerationRetryAt = new Date(Date.now() + DAILY_GENERATION_RETRY_DELAY_MS);
     await config.save();
 
-    // Athlete posts alternate only after a successful publish; a failed run retries
-    // the same athlete and cannot skip the other athlete's day.
-    if (athletePersona) {
-      const player = await getNextAthleteForDailyPost();
-      const searchTopic = player === 'Cristiano Ronaldo'
-        ? 'Cristiano Ronaldo football motivation images'
-        : (config.searchTopic || 'Virat Kohli cricket motivation images');
-      const activeSongs = (config.listedSongs || []).filter((s) => s.active !== false && s.audioUrl);
-      let publishFailed = false;
-
-      for (let index = 0; index < remainingToCreate; index += 1) {
-        // Search fresh image pages and generate a never-repeated motivational line.
-        const chosenItem = player === 'Cristiano Ronaldo'
-          ? await getUniqueRonaldoQuoteImage(searchTopic, config.dailyGenerationAttempts || 0)
-          : await getUniqueViratKohliQuoteImage(searchTopic, config.dailyGenerationAttempts || 0);
-
-        // 2. Select next song in exact round-robin loop
-        const chosenSong = await getNextLoopedSong(activeSongs);
-
-        const draft = await createAthleteDraft({
-          player,
-          imageUrl: chosenItem.imageUrl,
-          quote: chosenItem.quote,
-          topic: chosenItem.topic || "King Kohli Motivation",
-          song: chosenSong,
-          status: isOverdue ? "ready" : "scheduled",
-          scheduledFor: isOverdue ? new Date() : scheduledTime,
-        });
-
-        if (draft) {
-          if (isOverdue) {
-            try {
-              console.log(`[Daily Scheduler] Overdue post detected. Publishing 9:16 Reel immediately...`);
-              await publishContent(draft);
-              await logInstagramActivity(
-                "daily_reel_published",
-                `Immediately published overdue daily ${player} 9:16 Video Reel with looped song "${chosenSong.title}".`
-              );
-            } catch (pubErr) {
-              publishFailed = true;
-              console.error(`[Daily Scheduler] Immediate publishing error:`, pubErr.message);
-            }
-          }
-        }
-      }
-
-      if (!isOverdue) {
-        await logInstagramActivity(
-          "daily_drafts_created",
-          `Created ${remainingToCreate} unique daily ${player} 9:16 Video Reel(s) with looped song, scheduled for ${config.dailyPostTime || "12:00"} IST.`
-        );
-      }
-      if (!publishFailed) {
-        config.dailyGenerationRetryAt = null;
-        config.lastError = "";
-        await config.save();
-      }
-      return;
-    }
-
     const types = config.contentMode === "both" ? ["post", "reel"] : [config.contentMode || "post"];
 
     for (let index = 0; index < remainingToCreate; index += 1) {
+      if (isProViralPersona || config.proViralMode) {
+        const res = await createAndRenderInstagramProReel({
+          publishNow: isOverdue,
+          createdBy: "agent",
+          scheduledFor: isOverdue ? new Date() : scheduledTime,
+        });
+        if (res?.content) continue;
+      }
       const draft = await generateContentDraft({ type: types[index % types.length] });
       if (draft) {
         draft.scheduledFor = isOverdue ? new Date() : scheduledTime;
@@ -267,9 +202,10 @@ export async function createDailyDrafts() {
     config.lastError = "";
     await config.save();
   } catch (err) {
-    console.error("[Daily Drafts Scheduler Error]:", err.message);
+    const errMsg = err?.message || err?.error?.message || (typeof err === "string" ? err : JSON.stringify(err));
+    console.error("[Daily Drafts Scheduler Error]:", errMsg);
     if (activeConfig) {
-      activeConfig.lastError = String(err.message || "Daily reel generation failed.").slice(0, 1000);
+      activeConfig.lastError = String(errMsg || "Daily reel generation failed.").slice(0, 1000);
       await activeConfig.save().catch(() => {});
     }
   } finally {
