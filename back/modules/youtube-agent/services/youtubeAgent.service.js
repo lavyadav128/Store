@@ -175,7 +175,7 @@ export async function createOrPublishYouTubeUpload({
     if (files.length > 1 || (uploadType === "merged_story" && files.length >= 1)) {
       const merged = await mergeClipsInSequence({
         filePaths: files,
-        aspectRatio: format === "long" ? "16:9" : "9:16",
+        aspectRatio: "auto",
         folder: "youtube-agent/merged",
       });
       assetUrl = merged.videoUrl;

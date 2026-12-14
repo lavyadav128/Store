@@ -17,7 +17,7 @@ function getFfmpegBinary() {
   return "ffmpeg";
 }
 
-function runFfmpeg(args, timeoutMs = 240000) {
+function runFfmpeg(args, timeoutMs = 300000) {
   const ffmpegBin = getFfmpegBinary();
   return new Promise((resolve, reject) => {
     const proc = spawn(ffmpegBin, args);
@@ -35,7 +35,7 @@ function runFfmpeg(args, timeoutMs = 240000) {
     proc.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0) resolve(errData);
-      else reject(new Error(`FFmpeg clip merge failed (code ${code}): ${errData.slice(-400)}`));
+      else reject(new Error(`FFmpeg clip merge failed (code ${code}): ${errData.slice(-420)}`));
     });
     proc.on("error", (err) => {
       clearTimeout(timer);
@@ -45,9 +45,7 @@ function runFfmpeg(args, timeoutMs = 240000) {
 }
 
 /**
- * Inspects a local video file's duration and whether it contains an audio stream
- * using `ffmpeg -i` stderr so missing-audio clips can receive clean silent audio
- * without crashing FFmpeg's concat filter.
+ * Inspects a local video file or remote media URL's duration, dimensions, codecs, and audio stream.
  */
 export function probeVideoStreamInfo(filePath) {
   const ffmpegBin = getFfmpegBinary();
@@ -66,13 +64,40 @@ export function probeVideoStreamInfo(filePath) {
           Number(durMatch[2]) * 60 +
           Number(durMatch[3]);
       }
-      const hasAudio = /Stream\s+#\d+:\d+.*:\s*Audio:/i.test(stderr);
+
+      const vLine = stderr.match(/Stream\s+#\d+:\d+.*:\s*Video:\s*([^\r\n]+)/i)?.[1] || "";
+      const vCodec = vLine.split(/[\s,]+/)[0]?.toLowerCase() || "";
+      const dimMatch = vLine.match(/,\s*(\d{2,5})x(\d{2,5})(?:[\s,]|$)/);
+      const width = dimMatch ? Number(dimMatch[1]) : 1080;
+      const height = dimMatch ? Number(dimMatch[2]) : 1920;
+      const fpsMatch = vLine.match(/(\d+(?:\.\d+)?)\s*(?:fps|tbr)/i);
+      const fps = fpsMatch ? Number(fpsMatch[1]) : 30;
+
+      const aLine = stderr.match(/Stream\s+#\d+:\d+.*:\s*Audio:\s*([^\r\n]+)/i)?.[1] || "";
+      const hasAudio = Boolean(aLine);
+      const aCodec = aLine.split(/[\s,]+/)[0]?.toLowerCase() || "";
+
       resolve({
         durationSec: Math.max(0.5, Number.isFinite(durationSec) ? durationSec : 5),
+        width: width % 2 === 0 ? width : width - 1,
+        height: height % 2 === 0 ? height : height - 1,
+        fps: Number.isFinite(fps) && fps > 0 ? fps : 30,
+        vCodec,
         hasAudio,
+        aCodec,
       });
     });
-    proc.on("error", () => resolve({ durationSec: 5, hasAudio: false }));
+    proc.on("error", () =>
+      resolve({
+        durationSec: 5,
+        width: 1080,
+        height: 1920,
+        fps: 30,
+        vCodec: "",
+        hasAudio: false,
+        aCodec: "",
+      })
+    );
   });
 }
 
@@ -127,11 +152,17 @@ export function getCloudinaryPublicId(url = "") {
   return rel || null;
 }
 
+/**
+ * Uploads the raw video without forcing Cloudinary format re-transcode when already .mp4,
+ * preserving 100% of the source file's bitrate and resolution.
+ */
 export async function uploadVideoFileToCloudinary(filePath, folder = "agent-uploads") {
+  const isAlreadyMp4 = /\.mp4$/i.test(filePath);
   const uploaded = await cloudinary.uploader.upload(filePath, {
     folder,
     resource_type: "video",
-    format: "mp4",
+    chunk_size: 20_000_000,
+    ...(isAlreadyMp4 ? {} : { format: "mp4" }),
   });
   return {
     videoUrl: uploaded.secure_url,
@@ -140,14 +171,30 @@ export async function uploadVideoFileToCloudinary(filePath, folder = "agent-uplo
   };
 }
 
+function clipsHaveUniformStream(infos) {
+  if (!infos.length) return false;
+  const base = infos[0];
+  if (!base.vCodec) return false;
+  return infos.every(
+    (inf) =>
+      inf.width === base.width &&
+      inf.height === base.height &&
+      inf.vCodec === base.vCodec &&
+      inf.hasAudio === base.hasAudio &&
+      (!inf.hasAudio || inf.aCodec === base.aCodec) &&
+      Math.abs(inf.fps - base.fps) < 0.25
+  );
+}
+
 /**
- * Merges uploaded video clips strictly in the given sequence [0..N-1],
- * normalizing resolution, frame rate, pixel format, and audio channels so
- * clips from any source concatenate smoothly into one .mp4, then uploads to Cloudinary.
+ * Merges uploaded video clips strictly in sequence [0..N-1] while maintaining source quality:
+ * 1) Single clip -> direct untouched upload (zero quality loss)
+ * 2) Matching clips -> FFmpeg concat demuxer with `-c copy` (100% lossless bit-for-bit merge)
+ * 3) Mixed resolutions/codecs -> lanczos scaling matched to primary clip dimensions + High-Profile CRF 14
  */
 export async function mergeClipsInSequence({
   filePaths = [],
-  aspectRatio = "9:16",
+  aspectRatio = "auto",
   folder = "agent-merged",
 } = {}) {
   if (!Array.isArray(filePaths) || filePaths.length === 0) {
@@ -155,17 +202,67 @@ export async function mergeClipsInSequence({
   }
 
   const outPath = path.join(os.tmpdir(), `merged_${Date.now()}.mp4`);
+  const listPath = path.join(os.tmpdir(), `concat_list_${Date.now()}.txt`);
   try {
     if (filePaths.length === 1) {
       const up = await uploadVideoFileToCloudinary(filePaths[0], folder);
       return { ...up, clipCount: 1 };
     }
 
-    const isLandscape = aspectRatio === "16:9";
-    const width = isLandscape ? 1920 : 1080;
-    const height = isLandscape ? 1080 : 1920;
-
     const infos = await Promise.all(filePaths.map((p) => probeVideoStreamInfo(p)));
+
+    // Fast lossless stream-copy path when all clips match dimensions, codec & audio layout
+    if (clipsHaveUniformStream(infos)) {
+      try {
+        const listLines = filePaths
+          .map((p) => `file '${path.resolve(p).replace(/\\/g, "/").replace(/'/g, "'\\''")}'`)
+          .join("\n");
+        fs.writeFileSync(listPath, listLines, "utf8");
+        await runFfmpeg([
+          "-f",
+          "concat",
+          "-safe",
+          "0",
+          "-i",
+          listPath,
+          "-c",
+          "copy",
+          "-movflags",
+          "+faststart",
+          "-y",
+          outPath,
+        ]);
+        if (fs.existsSync(outPath) && fs.statSync(outPath).size > 1000) {
+          const up = await uploadVideoFileToCloudinary(outPath, folder);
+          return { ...up, clipCount: filePaths.length };
+        }
+      } catch (copyErr) {
+        console.warn("[Merge Stream-Copy fallback to high-quality encode]:", copyErr.message);
+      }
+    }
+
+    // Preserve natural highest/first clip resolution so we never downscale sharp footage
+    let targetW = infos[0].width || 1080;
+    let targetH = infos[0].height || 1920;
+    if (aspectRatio === "9:16") {
+      targetW = Math.max(1080, Math.min(1080, infos[0].width || 1080));
+      targetH = 1920;
+    } else if (aspectRatio === "16:9") {
+      targetW = 1920;
+      targetH = 1080;
+    } else {
+      const isFirstPortrait = targetH >= targetW;
+      for (const inf of infos) {
+        if ((inf.height >= inf.width) === isFirstPortrait && inf.width > targetW) {
+          targetW = Math.min(1920, inf.width);
+          targetH = Math.min(1920, inf.height);
+        }
+      }
+    }
+    if (targetW % 2 !== 0) targetW -= 1;
+    if (targetH % 2 !== 0) targetH -= 1;
+
+    const targetFps = Math.max(24, Math.min(60, Math.round(infos[0].fps || 30)));
     const args = [];
     for (const p of filePaths) {
       args.push("-i", p);
@@ -177,15 +274,15 @@ export async function mergeClipsInSequence({
     filePaths.forEach((_, idx) => {
       const info = infos[idx];
       filterParts.push(
-        `[${idx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#09090b,setsar=1,fps=30,format=yuv420p[v${idx}]`
+        `[${idx}:v]scale=${targetW}:${targetH}:flags=lanczos:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:color=#000000,setsar=1,fps=${targetFps},format=yuv420p[v${idx}]`
       );
       if (info.hasAudio) {
         filterParts.push(
-          `[${idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,aresample=async=1[a${idx}]`
+          `[${idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,aresample=async=1[a${idx}]`
         );
       } else {
         filterParts.push(
-          `anullsrc=channel_layout=stereo:sample_rate=44100,atrim=0:${info.durationSec.toFixed(3)}[a${idx}]`
+          `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=0:${info.durationSec.toFixed(3)}[a${idx}]`
         );
       }
       concatInputs.push(`[v${idx}][a${idx}]`);
@@ -204,14 +301,18 @@ export async function mergeClipsInSequence({
       "[outa]",
       "-c:v",
       "libx264",
+      "-profile:v",
+      "high",
+      "-level",
+      "4.1",
       "-preset",
-      "veryfast",
+      "medium",
       "-crf",
-      "23",
+      "14",
       "-c:a",
       "aac",
       "-b:a",
-      "128k",
+      "192k",
       "-movflags",
       "+faststart",
       "-y",
@@ -222,6 +323,6 @@ export async function mergeClipsInSequence({
     const up = await uploadVideoFileToCloudinary(outPath, folder);
     return { ...up, clipCount: filePaths.length };
   } finally {
-    safeUnlinkFiles([...filePaths, outPath]);
+    safeUnlinkFiles([...filePaths, outPath, listPath]);
   }
 }

@@ -94,8 +94,13 @@ async function graph(path, options = {}) {
     const data = await response.json();
     clearTimeout(timeoutId);
     if (!response.ok) {
-      const error = new Error(data?.error?.message || `Meta Graph API error (${response.status})`);
+      const errObj = data?.error || {};
+      const detail = errObj.error_user_msg || errObj.message || `Meta Graph API error (${response.status})`;
+      const codeTag = errObj.code !== undefined ? ` [code ${errObj.code}${errObj.error_subcode ? `/${errObj.error_subcode}` : ''}]` : '';
+      const error = new Error(`${detail}${codeTag}`);
       error.status = response.status;
+      error.metaCode = errObj.code;
+      error.fbtraceId = errObj.fbtrace_id;
       throw error;
     }
     return data;
@@ -273,15 +278,29 @@ export async function publishContent(content) {
     }
 
     let container = null;
-    const maxContainerAttempts = isVideoAsset ? 2 : 1;
+    const maxContainerAttempts = 3;
 
     for (let attempt = 1; attempt <= maxContainerAttempts; attempt += 1) {
       try {
-        container = await graph(`/${accountId}/media`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(creationPayload),
-        });
+        // Attempt 1-2 use JSON; Attempt 3 falls back to URLSearchParams form encoding if Meta Graph returned code 1
+        const useFormFallback = attempt === 3;
+        if (useFormFallback) {
+          const params = new URLSearchParams();
+          Object.entries(creationPayload).forEach(([k, v]) => {
+            if (v !== undefined && v !== null) params.append(k, String(v));
+          });
+          container = await graph(`/${accountId}/media`, {
+            method: 'POST',
+            body: params,
+          });
+        } else {
+          container = await graph(`/${accountId}/media`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(creationPayload),
+          });
+        }
+
         if (!container?.id) {
           throw new Error(`Failed to create Instagram container: ${JSON.stringify(container)}`);
         }
@@ -306,8 +325,15 @@ export async function publishContent(content) {
           break;
         }
       } catch (err) {
-        if (attempt >= maxContainerAttempts) throw err;
-        await new Promise((r) => setTimeout(r, 3000));
+        if (attempt >= maxContainerAttempts) {
+          if (err.metaCode === 1) {
+            throw new Error(
+              `Meta Instagram API blocked publishing (${err.message}). Verify Instagram @quietframes.ai in the Meta App Dashboard (Live mode, instagram_content_publish permission, no account checkpoint), or refresh META_ACCESS_TOKEN in .env and click Retry.`
+            );
+          }
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, attempt * 2500));
       }
     }
 
@@ -379,7 +405,7 @@ export async function createOrPublishInstagramUpload({
     if (files.length > 1 || (uploadType === 'merged_story' && files.length >= 1)) {
       const merged = await mergeClipsInSequence({
         filePaths: files,
-        aspectRatio: '9:16',
+        aspectRatio: 'auto',
         folder: 'instagram-agent/merged',
       });
       assetUrl = merged.videoUrl;

@@ -75,9 +75,13 @@ const cardStyle = {
   borderRadius: "16px",
   border: "1px solid #e4e4e7",
   boxShadow: "0 1px 4px rgba(0,0,0,0.03)",
-  p: { xs: 2, sm: 3 },
+  p: { xs: 1.75, sm: 3 },
   bgcolor: "#ffffff",
   color: "#09090b",
+  boxSizing: "border-box",
+  maxWidth: "100%",
+  minWidth: 0,
+  overflowX: "hidden",
 };
 
 const headingStyle = {
@@ -532,10 +536,20 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     : "Connected";
 
   return (
-    <Box sx={{ p: { xs: 1.5, sm: 3, md: 4 }, maxWidth: 1240, mx: "auto", fontFamily: "'DM Sans', sans-serif" }}>
+    <Box
+      sx={{
+        p: { xs: 1.25, sm: 2.5, md: 3.5 },
+        width: "100%",
+        maxWidth: 1240,
+        mx: "auto",
+        boxSizing: "border-box",
+        overflowX: "hidden",
+        fontFamily: "'DM Sans', sans-serif",
+      }}
+    >
       {/* HEADER */}
-      <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 2, mb: 3 }}>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+      <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: { xs: "flex-start", sm: "center" }, gap: 2, mb: 3, minWidth: 0 }}>
+        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5, minWidth: 0, flex: "1 1 260px" }}>
           <Box sx={{ width: 44, height: 44, borderRadius: "12px", bgcolor: "#09090b", color: "#ffffff", display: "flex", alignItems: "center", justifyContent: "center" }}>
             {isYT ? <SmartDisplayIcon /> : <CameraAltIcon />}
           </Box>
@@ -769,7 +783,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       </Paper>
 
       {/* UPLOAD MODE SELECTOR */}
-      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.2, mb: 2.5 }}>
+      <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, flexWrap: "wrap", gap: 1.2, mb: 2.5, minWidth: 0 }}>
         <Button
           variant={uploadSection === "merged" ? "contained" : "outlined"}
           startIcon={<MergeTypeIcon />}
@@ -778,6 +792,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
             borderRadius: "12px",
             textTransform: "none",
             fontWeight: 800,
+            width: { xs: "100%", sm: "auto" },
             bgcolor: uploadSection === "merged" ? "#09090b" : "transparent",
             color: uploadSection === "merged" ? "#ffffff" : "#09090b",
             borderColor: "#d4d4d8",
@@ -793,6 +808,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
             borderRadius: "12px",
             textTransform: "none",
             fontWeight: 800,
+            width: { xs: "100%", sm: "auto" },
             bgcolor: uploadSection === "single" ? "#09090b" : "transparent",
             color: uploadSection === "single" ? "#ffffff" : "#09090b",
             borderColor: "#d4d4d8",
@@ -805,15 +821,15 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       {/* SECTION 1: MULTI-CLIP SEQUENCE MERGER */}
       {uploadSection === "merged" && (
         <Paper sx={{ ...cardStyle, mb: 3, border: "2px solid #09090b" }}>
-          <Typography sx={{ ...headingStyle, fontSize: "1.12rem", mb: 0.5 }}>
+          <Typography sx={{ ...headingStyle, fontSize: { xs: "1.02rem", sm: "1.12rem" }, mb: 0.5 }}>
             Merge Multiple Short Clips in Exact Sequence
           </Typography>
           <Typography sx={{ fontSize: "0.84rem", color: "#52525b", mb: 2 }}>
-            Add multiple short clips (e.g. 5 clips). Arrange their exact order (#1 → #2 → #3...) using Up/Down arrows, and the server merges them into one seamless video before publishing or adding to your daily queue.
+            Add multiple short clips (e.g. 5 clips). Arrange their exact order (#1 → #2 → #3...) using Up/Down arrows, and the server merges them in original quality before publishing or adding to your daily queue.
           </Typography>
 
-          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1.15fr 1fr" }, gap: 2.5 }}>
-            <Box>
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1.15fr 1fr" }, gap: 2.5, minWidth: 0 }}>
+            <Box sx={{ minWidth: 0 }}>
               <input
                 ref={mergedInputRef}
                 type="file"
@@ -888,7 +904,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
               )}
             </Box>
 
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.6 }}>
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.6, minWidth: 0 }}>
               <TextField
                 size="small"
                 label="Merged Video Title"
@@ -956,14 +972,14 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                 />
               </Box>
 
-              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.2, mt: "auto" }}>
+              <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, flexWrap: "wrap", gap: 1.2, mt: "auto" }}>
                 <Button
                   variant="outlined"
                   fullWidth
                   disabled={submittingMerged}
                   startIcon={submittingMerged ? <CircularProgress size={16} /> : <QueueIcon />}
                   onClick={() => handleSubmitMerged("queue")}
-                  sx={{ flex: 1, borderRadius: "10px", textTransform: "none", fontWeight: 800, borderColor: "#09090b", color: "#09090b", py: 1.2 }}
+                  sx={{ flex: { sm: 1 }, minWidth: 0, borderRadius: "10px", textTransform: "none", fontWeight: 800, borderColor: "#09090b", color: "#09090b", py: 1.2 }}
                 >
                   {submittingMerged ? "Merging..." : "Merge & Add to Queue"}
                 </Button>
@@ -973,7 +989,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                   disabled={submittingMerged}
                   startIcon={submittingMerged ? <CircularProgress size={16} color="inherit" /> : <PublishIcon />}
                   onClick={() => handleSubmitMerged("publish_now")}
-                  sx={{ flex: 1, borderRadius: "10px", textTransform: "none", fontWeight: 800, bgcolor: "#09090b", py: 1.2 }}
+                  sx={{ flex: { sm: 1 }, minWidth: 0, borderRadius: "10px", textTransform: "none", fontWeight: 800, bgcolor: "#09090b", py: 1.2 }}
                 >
                   {submittingMerged ? "Merging & Publishing..." : "Merge & Publish Now"}
                 </Button>
@@ -986,15 +1002,15 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       {/* SECTION 2: SINGLE CLIP UPLOADER / BATCH QUEUE */}
       {uploadSection === "single" && (
         <Paper sx={{ ...cardStyle, mb: 3, border: "2px solid #09090b" }}>
-          <Typography sx={{ ...headingStyle, fontSize: "1.12rem", mb: 0.5 }}>
+          <Typography sx={{ ...headingStyle, fontSize: { xs: "1.02rem", sm: "1.12rem" }, mb: 0.5 }}>
             Single Clip Upload (Publish Now or Queue #1 to #N Daily)
           </Typography>
           <Typography sx={{ fontSize: "0.84rem", color: "#52525b", mb: 2 }}>
             Select 1 clip to publish immediately or add to queue — OR select multiple separate clips (e.g. 6 clips) to load Queue #1 through #6 so the agent posts 1 each day automatically.
           </Typography>
 
-          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1.15fr 1fr" }, gap: 2.5 }}>
-            <Box>
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1.15fr 1fr" }, gap: 2.5, minWidth: 0 }}>
+            <Box sx={{ minWidth: 0 }}>
               <input
                 ref={singleInputRef}
                 type="file"
@@ -1098,7 +1114,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
               )}
             </Box>
 
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.6 }}>
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.6, minWidth: 0 }}>
               {singleClips.length <= 1 && (
                 <TextField
                   size="small"
@@ -1168,14 +1184,14 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                 />
               </Box>
 
-              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.2, mt: "auto" }}>
+              <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, flexWrap: "wrap", gap: 1.2, mt: "auto" }}>
                 <Button
                   variant="outlined"
                   fullWidth
                   disabled={submittingSingle}
                   startIcon={submittingSingle ? <CircularProgress size={16} /> : <QueueIcon />}
                   onClick={() => handleSubmitSingle("queue")}
-                  sx={{ flex: 1, borderRadius: "10px", textTransform: "none", fontWeight: 800, borderColor: "#09090b", color: "#09090b", py: 1.2 }}
+                  sx={{ flex: { sm: 1 }, minWidth: 0, borderRadius: "10px", textTransform: "none", fontWeight: 800, borderColor: "#09090b", color: "#09090b", py: 1.2 }}
                 >
                   {submittingSingle
                     ? "Uploading..."
@@ -1190,7 +1206,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                     disabled={submittingSingle}
                     startIcon={submittingSingle ? <CircularProgress size={16} color="inherit" /> : <PublishIcon />}
                     onClick={() => handleSubmitSingle("publish_now")}
-                    sx={{ flex: 1, borderRadius: "10px", textTransform: "none", fontWeight: 800, bgcolor: "#09090b", py: 1.2 }}
+                    sx={{ flex: { sm: 1 }, minWidth: 0, borderRadius: "10px", textTransform: "none", fontWeight: 800, bgcolor: "#09090b", py: 1.2 }}
                   >
                     {submittingSingle ? "Publishing..." : "Publish Single Clip Now"}
                   </Button>
@@ -1264,7 +1280,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                         />
                         <Chip
                           size="small"
-                          label={item.uploadType === "merged_story" ? `Merged (${item.clipCount || 2} clips)` : "Single Clip"}
+                          label={Number(item.clipCount) > 1 ? `Merged (${item.clipCount} clips)` : "Single Clip"}
                           sx={{ fontWeight: 700, bgcolor: "#eff6ff", color: "#1d4ed8" }}
                         />
                         {!isYT && (
@@ -1376,8 +1392,8 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                   gap: 1,
                 }}
               >
-                <Box sx={{ minWidth: 0 }}>
-                  <Box sx={{ display: "flex", gap: 0.8, alignItems: "center", mb: 0.4 }}>
+                <Box sx={{ minWidth: 0, flex: 1 }}>
+                  <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.8, alignItems: "center", mb: 0.4 }}>
                     <Chip
                       size="small"
                       label={item.status === "published" ? "Published" : "Failed"}
@@ -1396,7 +1412,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                     {isYT ? item.title : item.topic}
                   </Typography>
                   {item.error && (
-                    <Typography sx={{ fontSize: "0.74rem", color: "#dc2626" }}>{item.error}</Typography>
+                    <Typography sx={{ fontSize: "0.74rem", color: "#dc2626", wordBreak: "break-word", mt: 0.3 }}>{item.error}</Typography>
                   )}
                   {isYT && item.youtubeUrl && (
                     <Link href={item.youtubeUrl} target="_blank" rel="noreferrer" sx={{ fontSize: "0.78rem", fontWeight: 700 }}>
@@ -1409,9 +1425,22 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                     </Typography>
                   )}
                 </Box>
-                <IconButton size="small" color="error" onClick={() => handleDeleteContent(item._id)}>
-                  <DeleteOutlineIcon fontSize="small" />
-                </IconButton>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 0.6, flexShrink: 0 }}>
+                  {item.status === "failed" && item.assetUrl && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={busyId === item._id}
+                      onClick={() => handlePublishQueuedNow(item._id)}
+                      sx={{ borderRadius: "8px", textTransform: "none", fontWeight: 700, fontSize: "0.72rem" }}
+                    >
+                      {busyId === item._id ? <CircularProgress size={12} /> : "Retry"}
+                    </Button>
+                  )}
+                  <IconButton size="small" color="error" onClick={() => handleDeleteContent(item._id)}>
+                    <DeleteOutlineIcon fontSize="small" />
+                  </IconButton>
+                </Box>
               </Box>
             ))}
           </Box>
