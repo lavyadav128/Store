@@ -1,7 +1,8 @@
 // pochiAdminContext.js
 // ─────────────────────────────────────────────────────────────
-// Pochi — The Apple Siri-style Executive Voice AI Assistant
-// Omniscient Context Aggregator & Intelligence Engine for Admin
+// Pochi / Puchi — Omniscient Executive Admin AI Assistant
+// Aggregates live telemetry across EVERY admin module + executes
+// cross-platform admin commands + answers via Gemini / Groq / OpenRouter.
 // ─────────────────────────────────────────────────────────────
 
 import Groq from 'groq-sdk';
@@ -9,98 +10,236 @@ import fetch from 'node-fetch';
 import FailedPayment from '../revenue-recovery/schema/FailedPayment.model.js';
 import AgentAction from '../revenue-recovery/schema/AgentAction.model.js';
 import AgentPolicy from '../revenue-recovery/schema/AgentPolicy.model.js';
+import RecoveryOffer from '../revenue-recovery/schema/RecoveryOffer.model.js';
 import InstagramContent from '../instagram-agent/schema/InstagramContent.model.js';
 import InstagramAgentConfig from '../instagram-agent/schema/InstagramAgentConfig.model.js';
+import InstagramActivity from '../instagram-agent/schema/InstagramActivity.model.js';
+import YouTubeContent from '../youtube-agent/schema/YouTubeContent.model.js';
+import YouTubeAgentConfig from '../youtube-agent/schema/YouTubeAgentConfig.model.js';
+import YouTubeActivity from '../youtube-agent/schema/YouTubeActivity.model.js';
+import ClientLead from '../client-agent/schema/ClientLead.model.js';
 import ClientProject from '../client-agent/schema/ClientProject.model.js';
 import ClientAgentConfig from '../client-agent/schema/ClientAgentConfig.model.js';
 import Resource from '../notes/schema/Resource.model.js';
+import NoteBatch from '../notes/schema/Notebatch.model.js';
+import NoteSubject from '../notes/schema/Notesubject.model.js';
+import NoteChapter from '../notes/schema/Notechapter.model.js';
 import Batch from '../batches/schema/batches.model.js';
 import Purchase from '../commerce/schema/purchase.model.js';
+import Doubt from '../doubts/schema/doubt.model.js';
 import { User } from '../auth/schema/user.model.js';
-import { publishContent, startInstagramAgent, stopInstagramAgent } from '../instagram-agent/services/instagramAgent.service.js';
-import { getNextQueuedItem } from '../../shared/services/queueManager.service.js';
+import {
+  getAccountSnapshot as getInstagramSnapshot,
+  getInstagramConfig,
+  publishContent as publishInstagramContent,
+  refreshAndSaveMetaToken,
+  sanitizeInstagramConfig,
+  startInstagramAgent,
+  stopInstagramAgent,
+} from '../instagram-agent/services/instagramAgent.service.js';
+import {
+  getYouTubeConfig,
+  publishYouTubeContent,
+  sanitizeYouTubeConfig,
+  startYouTubeAgent,
+  stopYouTubeAgent,
+} from '../youtube-agent/services/youtubeAgent.service.js';
+import { syncChannelSnapshot } from '../youtube-agent/services/youtubeApi.service.js';
+import { getNextQueuedItem, getQueuedItems } from '../../shared/services/queueManager.service.js';
 import { updatePolicy } from '../revenue-recovery/services/policyService.js';
+
+const ADMIN_SYSTEM_BLUEPRINT = `
+PLATFORM ADMIN ARCHITECTURE (EDUPORTAL / NOTENOVA):
+1. Sidebar Sections (exact view names):
+   - "Ultimate Dreams" (targetView: "dreams"): Motivational video/banner vault sourced from Resource(category="videos").
+   - "Admin Dashboard" (targetView: "admin"): Core admin overview, registered users list, student doubts inbox & reply tools, and test analytics.
+   - "File Manager" (targetView: "files"): Upload & manage cloud files/PDFs/links by category (pyq, mindmap, shortnotes, completenotes, fullstack, dsa_files, videos, motivation, projects, reels, shorts).
+   - "Instagram Agent" (targetView: "instagram-agent"):
+     * Displays @username, followers, following, post count, queue & published counts.
+     * Header controls: 1-Click "Refresh Token" (exchanges/verifies non-expiring/60-day Meta USER Access Token into DB + .env), "Update Token" modal, "Sync Followers", Live Refresh.
+     * Only 2 Upload Modes + Queue:
+       1) Multi-Clip Sequence Merger: stage N clips in #1->#N order -> lossless stream-copy / high-profile CRF 14 FFmpeg merge -> Publish Now or Add to Fixed Queue (as Reel or Instagram Story).
+       2) Single Clip Uploader: upload 1 clip (Publish Now or Add to Queue) or batch multi-select clips into Queue #1..#N.
+     * Fixed-Position Daily Queue (#1, #2, #3...): Up/Down reorder, exact fixed position edit, Edit details, Post Now, Delete, Retry on failed history items.
+     * Daily Auto-Poster: posts strictly 1 queued item per IST day at dailyPostTime (default 12:00 IST) in order (#1 Day 1, #2 Day 2...).
+   - "YouTube Agent" (targetView: "youtube-agent"):
+     * Displays Channel title, @handle, live Subscribers, Channel Views, Total Videos, OAuth Connect/Disconnect/Sync Subscribers.
+     * Identical 2 Upload Modes (Multi-Clip Sequence Merger & Single/Batch Clip Uploader) + Fixed-Position Daily Queue (#1, #2, #3...) + Daily Auto-Poster (1 item/day at dailyPostTime IST) + Privacy (Public/Unlisted/Private) + Format (9:16 Short / 16:9 Video).
+   - "AI Client Agent" (targetView: "client-agent"): Freelance project acquisition studio with public enquiry link (/project-enquiry/:slug), incoming ClientLeads (fitScore, status), ClientProjects (projectCode, proposedAmount, buildStatus, livePreviewUrl, zipDownloadUrl, payment/delivery workflow).
+   - "Batches" (targetView: "batches"): Course batch CRUD (title, price INR, category, description, imageUrl). Paid purchases give ~10 months access via Razorpay.
+   - "Best Notes" (targetView: "notes"): Organized NoteBatch -> NoteSubject -> NoteChapter (mind maps, short notes, complete notes, videos).
+   - "Revenue Recovery" (targetView: "revenue-recovery"): Autonomous failed Razorpay payment recovery with bounded AgentPolicy (maxRetries, retryCooldownMinutes, maxDiscountPercent, autoApproveMaxAmount), immediate retries/manual approvals, 08:30-10:30 AM IST mandate/scheduled window, RecoveryOffers (/pay-discount/:offerId), WhatsApp nudges, and Promise-to-Pay tracking.
+`.trim();
 
 export async function getPochiAdminContext() {
   try {
     const [
       revenueMetrics,
-      openSignals,
       pendingApprovals,
       promisedPayments,
+      recentActions,
       policy,
-      instaConfig,
-      instaPosts,
+      activeOffersCount,
+      instaConfigRaw,
+      instaSnapshot,
+      instaQueue,
+      instaRecent,
+      instaActs,
+      ytConfigRaw,
+      ytQueue,
+      ytRecent,
+      ytActs,
       clientConfig,
+      clientLeads,
       clientProjects,
-      dreamMedia,
-      batchCount,
+      allResources,
+      allBatches,
+      allNoteBatches,
+      noteSubjectCount,
+      noteChapterCount,
       studentCount,
-      purchaseCount,
+      adminCount,
+      recentUsers,
+      allPurchases,
+      unrepliedDoubts,
+      totalDoubts,
     ] = await Promise.all([
-      // Revenue Recovery
       FailedPayment.aggregate([
-        {
-          $group: {
-            _id: '$status',
-            count: { $sum: 1 },
-            totalAmount: { $sum: '$amount' },
-          },
-        },
+        { $group: { _id: '$status', count: { $sum: 1 }, totalAmount: { $sum: '$amount' } } },
       ]),
-      FailedPayment.find({ status: 'open' }).sort({ createdAt: -1 }).limit(5).lean(),
-      FailedPayment.find({ status: 'escalated' }).sort({ createdAt: -1 }).limit(5).lean(),
-      FailedPayment.find({ 'promiseToPay.promised': true, 'promiseToPay.fulfilled': false }).sort({ 'promiseToPay.promisedDate': 1 }).limit(5).lean(),
+      FailedPayment.find({ status: 'escalated' }).sort({ createdAt: -1 }).limit(8).lean(),
+      FailedPayment.find({ 'promiseToPay.promised': true, 'promiseToPay.fulfilled': false })
+        .sort({ 'promiseToPay.promisedDate': 1 })
+        .limit(8)
+        .lean(),
+      AgentAction.find().sort({ createdAt: -1 }).limit(6).lean(),
       AgentPolicy.findOne({ key: 'default' }).lean(),
+      RecoveryOffer.countDocuments({ status: { $in: ['approved', 'order_created'] } }),
 
-      // Instagram Growth Agent
-      InstagramAgentConfig.findOne({ key: 'default' }).lean(),
-      InstagramContent.find().sort({ createdAt: -1 }).limit(8).lean(),
+      getInstagramConfig(),
+      getInstagramSnapshot(false).catch(() => ({ connected: false })),
+      getQueuedItems(InstagramContent),
+      InstagramContent.find({ status: { $in: ['published', 'failed'] } })
+        .sort({ updatedAt: -1 })
+        .limit(6)
+        .lean(),
+      InstagramActivity.find().sort({ createdAt: -1 }).limit(6).lean(),
 
-      // AI Client Agent / Studio
+      getYouTubeConfig(),
+      getQueuedItems(YouTubeContent),
+      YouTubeContent.find({ status: { $in: ['published', 'failed'] } })
+        .sort({ updatedAt: -1 })
+        .limit(6)
+        .lean(),
+      YouTubeActivity.find().sort({ createdAt: -1 }).limit(6).lean(),
+
       ClientAgentConfig.findOne({ key: 'default' }).lean(),
-      ClientProject.find().sort({ createdAt: -1 }).limit(8).lean(),
+      ClientLead.find().sort({ createdAt: -1 }).limit(12).lean(),
+      ClientProject.find().sort({ createdAt: -1 }).limit(12).lean(),
 
-      // Ultimate Dreams
-      Resource.find({ category: 'videos' }).sort({ createdAt: -1 }).limit(10).lean(),
+      Resource.find().sort({ createdAt: -1 }).select('title category fileType createdAt').lean(),
+      Batch.find().sort({ createdAt: -1 }).lean(),
+      NoteBatch.find().sort({ order: 1 }).lean(),
+      NoteSubject.countDocuments(),
+      NoteChapter.countDocuments(),
 
-      // Academics & Batches (Full Training Context)
-      Batch.find().lean(),
-      User.countDocuments({ role: { $ne: 'admin' } }),
-      Purchase.countDocuments(),
+      User.countDocuments({ role: { $ne: 'admin' }, isAdmin: { $ne: true } }),
+      User.countDocuments({ $or: [{ role: 'admin' }, { isAdmin: true }] }),
+      User.find().sort({ createdAt: -1 }).limit(5).select('name username email role createdAt').lean(),
+      Purchase.find().sort({ createdAt: -1 }).select('title price expiryDate createdAt').lean(),
+      Doubt.find({ replied: false }).sort({ createdAt: -1 }).limit(10).lean(),
+      Doubt.countDocuments(),
     ]);
 
-    const allBatches = batchCount || [];
-
-    // Format Revenue Recovery
     let revenueRecoveredPaise = 0;
     let openCount = 0;
     let escalatedCount = 0;
     let recoveringCount = 0;
-
+    let failedCount = 0;
     (revenueMetrics || []).forEach((m) => {
       if (m._id === 'recovered') revenueRecoveredPaise = m.totalAmount || 0;
       if (m._id === 'open') openCount = m.count || 0;
       if (m._id === 'escalated') escalatedCount = m.count || 0;
       if (m._id === 'recovering') recoveringCount = m.count || 0;
+      if (m._id === 'failed') failedCount = m.count || 0;
     });
 
+    const resourceByCategory = {};
+    (allResources || []).forEach((r) => {
+      resourceByCategory[r.category] = (resourceByCategory[r.category] || 0) + 1;
+    });
+
+    const totalSalesRupees = (allPurchases || []).reduce((acc, p) => acc + (Number(p.price) || 0), 0);
+    const activePurchasesCount = (allPurchases || []).filter(
+      (p) => p.expiryDate && new Date(p.expiryDate).getTime() > Date.now()
+    ).length;
+
+    const instaSafe = sanitizeInstagramConfig(instaConfigRaw);
+    const ytSafe = sanitizeYouTubeConfig(ytConfigRaw);
+
     return {
+      generatedAtIST: new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' IST',
+      platformOverview: {
+        totalStudents: studentCount,
+        totalAdmins: adminCount,
+        totalBatches: allBatches.length,
+        totalNoteBatches: allNoteBatches.length,
+        totalNoteSubjects: noteSubjectCount,
+        totalNoteChapters: noteChapterCount,
+        totalResources: allResources.length,
+        totalPurchases: allPurchases.length,
+        activePurchasesCount,
+        totalCourseSalesRupees: totalSalesRupees,
+        totalDoubts,
+        unrepliedDoubtsCount: unrepliedDoubts.length,
+      },
       batches: allBatches.map((b) => ({
-        id: b._id,
+        id: String(b._id),
         title: b.title,
         price: b.price,
-        description: b.description,
         category: b.category || 'General',
         status: b.status || 'active',
+      })),
+      noteBatches: allNoteBatches.map((nb) => ({
+        title: nb.title,
+        slug: nb.slug,
+        price: nb.price,
+        isActive: nb.isActive,
+      })),
+      filesAndDreams: {
+        totalFiles: allResources.length,
+        countsByCategory: resourceByCategory,
+        dreamVideosCount: resourceByCategory.videos || 0,
+        recentFiles: allResources.slice(0, 6).map((r) => ({ title: r.title, category: r.category, type: r.fileType })),
+      },
+      doubts: {
+        totalDoubts,
+        unrepliedCount: unrepliedDoubts.length,
+        unrepliedList: unrepliedDoubts.slice(0, 6).map((d) => ({
+          id: String(d._id),
+          student: d.username,
+          subject: d.subject,
+          message: String(d.message || '').slice(0, 140),
+        })),
+      },
+      recentUsers: recentUsers.map((u) => ({
+        name: u.name || u.username,
+        role: u.role || 'student',
+      })),
+      recentPurchases: allPurchases.slice(0, 6).map((p) => ({
+        title: p.title,
+        price: p.price,
+        date: p.createdAt ? new Date(p.createdAt).toLocaleDateString('en-IN') : '',
       })),
       revenueRecovery: {
         totalRecoveredRupees: revenueRecoveredPaise / 100,
         openSignalsCount: openCount,
         pendingApprovalsCount: escalatedCount,
         inRecoveryCount: recoveringCount,
+        failedCount,
+        activeRecoveryOffersCount: activeOffersCount,
         pendingApprovalsList: pendingApprovals.map((p) => ({
-          id: p._id,
+          id: String(p._id),
           customer: p.customerName || 'Customer',
           amountRupees: (p.amount / 100).toLocaleString('en-IN'),
           reason: p.failureReason,
@@ -109,47 +248,98 @@ export async function getPochiAdminContext() {
         upcomingPromisesList: promisedPayments.map((p) => ({
           customer: p.customerName || 'Customer',
           amountRupees: (p.amount / 100).toLocaleString('en-IN'),
-          promisedDate: p.promiseToPay?.promisedDate ? new Date(p.promiseToPay.promisedDate).toLocaleDateString('en-IN') : 'N/A',
+          promisedDate: p.promiseToPay?.promisedDate
+            ? new Date(p.promiseToPay.promisedDate).toLocaleDateString('en-IN')
+            : 'N/A',
         })),
+        recentActions: recentActions.map((a) => `${a.action || a.type}: ${a.summary || a.status || ''}`).slice(0, 5),
         policyBounds: {
           maxRetries: policy?.maxRetries ?? 3,
+          retryCooldownMinutes: policy?.retryCooldownMinutes ?? 30,
           maxDiscount: `${policy?.maxDiscountPercent ?? 10}%`,
           autoApproveCeiling: `₹${((policy?.autoApproveMaxAmount ?? 500000) / 100).toLocaleString('en-IN')}`,
+          allowedActions: policy?.allowedActions || [],
         },
       },
       instagramAgent: {
-        niche: instaConfig?.niche || 'IIT JEE & Tech EdTech',
-        postingFrequency: instaConfig?.postingSchedule || 'Daily 6:00 PM IST',
-        targetAudience: instaConfig?.targetAudience || 'STEM aspirants & students',
-        totalPostsCreated: instaPosts.length,
-        recentPosts: instaPosts.slice(0, 4).map((p) => ({
-          title: p.title || p.topic || 'Reel Draft',
-          status: p.status || 'draft',
-          viralScore: p.viralScore || '8.8/10',
-          hook: p.hook || '',
+        connected: Boolean(instaSnapshot?.connected),
+        username: instaSnapshot?.username || 'quietframes.ai',
+        followers: instaSnapshot?.followers ?? null,
+        following: instaSnapshot?.follows ?? null,
+        mediaCount: instaSnapshot?.mediaCount ?? null,
+        hasMetaToken: Boolean(instaSafe.hasMetaToken),
+        tokenType: instaSafe.metaTokenType || 'USER',
+        tokenExpiresAt: instaSafe.metaTokenExpiresAt || null,
+        autoPosterRunning: Boolean(instaSafe.running),
+        dailyPostTimeIST: instaSafe.dailyPostTime || '12:00',
+        lastError: instaSafe.lastError || '',
+        queueCount: instaQueue.length,
+        queueList: instaQueue.slice(0, 10).map((qItem) => ({
+          position: qItem.queuePosition,
+          title: qItem.topic || 'Reel',
+          type: qItem.type,
+          uploadType: qItem.uploadType,
+          clipCount: qItem.clipCount || 1,
         })),
+        recentHistory: instaRecent.map((item) => ({
+          title: item.topic,
+          type: item.type,
+          status: item.status,
+          mediaId: item.instagramMediaId || '',
+          error: item.error || '',
+        })),
+        recentActivity: instaActs.map((a) => a.message),
+      },
+      youtubeAgent: {
+        oauthConnected: Boolean(ytSafe.youtubeConnected),
+        channelTitle: ytSafe.channelProfile?.title || 'Not Linked Yet',
+        handle: ytSafe.channelProfile?.handle || '',
+        subscribers: Number(ytSafe.channelProfile?.subscriberCount || 0),
+        channelViews: Number(ytSafe.channelProfile?.viewCount || 0),
+        totalChannelVideos: Number(ytSafe.channelProfile?.videoCount || 0),
+        autoPosterRunning: Boolean(ytSafe.running),
+        dailyPostTimeIST: ytSafe.dailyPostTime || '12:00',
+        defaultPrivacyStatus: ytSafe.defaultPrivacyStatus || 'public',
+        lastError: ytSafe.lastError || '',
+        queueCount: ytQueue.length,
+        queueList: ytQueue.slice(0, 10).map((qItem) => ({
+          position: qItem.queuePosition,
+          title: qItem.title,
+          format: qItem.format,
+          uploadType: qItem.uploadType,
+          clipCount: qItem.clipCount || 1,
+        })),
+        recentHistory: ytRecent.map((item) => ({
+          title: item.title,
+          status: item.status,
+          url: item.youtubeUrl || '',
+          error: item.error || '',
+        })),
+        recentActivity: ytActs.map((a) => a.message),
       },
       clientAgent: {
         businessName: clientConfig?.businessName || 'Project Studio',
         enquirySlug: clientConfig?.enquirySlug || 'project-enquiry',
         publicEnquiryLink: `/project-enquiry/${clientConfig?.enquirySlug || 'project-enquiry'}`,
-        totalProjects: clientProjects.length,
-        recentProjects: clientProjects.slice(0, 4).map((p) => ({
-          clientName: p.businessName || p.contactName || 'Client Project',
-          type: p.clientType || 'Web App',
-          budget: p.budget ? `₹${p.budget.toLocaleString('en-IN')}` : 'To be estimated',
-          status: p.status || 'enquiry_received',
-          hasPrototype: Boolean(p.generatedCodeFiles && p.generatedCodeFiles.length > 0),
+        totalLeads: clientLeads.length,
+        newLeadsCount: clientLeads.filter((l) => l.status === 'new').length,
+        recentLeads: clientLeads.slice(0, 6).map((l) => ({
+          businessName: l.businessName,
+          contact: l.contactName,
+          type: l.clientType,
+          budget: l.budget ? `₹${l.budget.toLocaleString('en-IN')}` : 'TBD',
+          fitScore: l.fitScore,
+          status: l.status,
         })),
-      },
-      dreams: {
-        activeMediaCount: dreamMedia.length,
-        recentVideos: dreamMedia.slice(0, 3).map((d) => d.title || 'Inspirational Banner'),
-      },
-      platformOverview: {
-        totalBatches: allBatches.length,
-        totalRegisteredStudents: studentCount,
-        totalPurchases: purchaseCount,
+        totalProjects: clientProjects.length,
+        recentProjects: clientProjects.slice(0, 6).map((p) => ({
+          code: p.projectCode,
+          title: p.title,
+          amount: `₹${Number(p.proposedAmount || 0).toLocaleString('en-IN')}`,
+          status: p.status,
+          buildStatus: p.buildStatus,
+          codeFilesCount: (p.generatedCodeFiles || []).length,
+        })),
       },
     };
   } catch (err) {
@@ -160,7 +350,7 @@ export async function getPochiAdminContext() {
 
 function cleanLlmJson(rawText = '') {
   if (!rawText) return null;
-  let text = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  let text = String(rawText).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   text = text.replace(/```json/gi, '').replace(/```/g, '').trim();
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
@@ -169,26 +359,72 @@ function cleanLlmJson(rawText = '') {
   }
   try {
     return JSON.parse(text);
-  } catch (err) {
+  } catch (_) {
     return null;
   }
 }
 
+async function askGeminiWithContext(systemPrompt, history, query) {
+  const apiKey = String(process.env.GEMINI_API_KEY || process.env.ANTIGRAVITY_API_KEY || '').trim();
+  if (!apiKey || apiKey.includes('your_')) return null;
+
+  const models = [
+    process.env.ANTIGRAVITY_MODEL || 'gemini-3-flash-preview',
+    'gemini-3-flash-preview',
+    'gemini-3.5-flash',
+    'gemini-3.8-flash',
+  ];
+
+  const contents = [
+    ...history.slice(-6).map((h) => ({
+      role: h.role === 'user' ? 'user' : 'model',
+      parts: [{ text: typeof h.content === 'string' ? h.content : JSON.stringify(h.content) }],
+    })),
+    { role: 'user', parts: [{ text: query }] },
+  ];
+
+  for (const model of [...new Set(models)]) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents,
+            generationConfig: {
+              temperature: 0.25,
+              responseMimeType: 'application/json',
+            },
+          }),
+        }
+      );
+      if (!res.ok) continue;
+      const data = await res.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const parsed = cleanLlmJson(rawText);
+      if (parsed && (parsed.voiceText || parsed.visualReply)) {
+        return parsed;
+      }
+      if (rawText.trim().length > 2) {
+        return { voiceText: rawText.trim(), visualReply: rawText.trim(), action: 'NONE', targetView: null };
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
 export async function askPochi(query = '', adminUser, history = []) {
-  const context = await getPochiAdminContext();
-  const q = query.toLowerCase().trim();
+  const q = String(query || '').trim();
+  const qLow = q.toLowerCase();
 
-  // Fast-path direct queries for instant 100% accurate responses
-  const revPaise = (context.revenueRecovery?.totalRecoveredRupees || 0);
-  const pendingCount = context.revenueRecovery?.pendingApprovalsCount || 0;
-  const studentTotal = context.platformOverview?.totalRegisteredStudents || 0;
-  const batchTotal = context.platformOverview?.totalBatches || 0;
-  const instaNiche = context.instagramAgent?.niche || 'EdTech & Tech';
-  const clientProjectCount = context.clientAgent?.totalProjects || 0;
+  // ═════════════════════════════════════════════════════════════
+  // 1. DIRECT REAL-TIME ADMIN ACTIONS (ZERO HALLUCINATION)
+  // ═════════════════════════════════════════════════════════════
 
-  // 1. EXECUTIVE VOICE ACTIONS (ADMIN RIGHT TO EDIT, CREATE, DELETE, & UPDATE ON COMMAND)
-  // Edit / Update Batch Price or Details
-  const updatePriceMatch = q.match(/(?:edit|update|change|set)\s+(?:the\s+)?(.+?)\s+(?:batch\s+)?price\s+to\s+(?:₹|rs\.?|rupees\s*)?(\d+)/i);
+  // Update Batch Price
+  const updatePriceMatch = qLow.match(/(?:edit|update|change|set)\s+(?:the\s+)?(.+?)\s+(?:batch\s+)?price\s+to\s+(?:₹|rs\.?|rupees\s*)?(\d+)/i);
   if (updatePriceMatch) {
     const searchName = updatePriceMatch[1].replace(/batch/i, '').trim();
     const newPrice = Number(updatePriceMatch[2]);
@@ -198,17 +434,17 @@ export async function askPochi(query = '', adminUser, history = []) {
       { new: true }
     );
     if (!updated) {
-      const anyBatch = await Batch.findOne({ title: new RegExp(searchName.split(' ')[0], 'i') }) || await Batch.findOne();
+      const anyBatch = await Batch.findOne({ title: new RegExp(searchName.split(' ')[0], 'i') });
       if (anyBatch) {
         updated = await Batch.findByIdAndUpdate(anyBatch._id, { price: newPrice }, { new: true });
       }
     }
     if (updated) {
       return {
-        voiceText: `I have updated the price of ${updated.title} to ${newPrice.toLocaleString('en-IN')} rupees, Admin.`,
+        voiceText: `Updated the price of ${updated.title} to ${newPrice.toLocaleString('en-IN')} rupees.`,
         visualReply: `Updated **${updated.title}** price to **₹${newPrice.toLocaleString('en-IN')}**.`,
-        action: "UPDATE_BATCH",
-        targetView: "batches",
+        action: 'UPDATE_BATCH',
+        targetView: 'batches',
       };
     }
   }
@@ -230,10 +466,10 @@ export async function askPochi(query = '', adminUser, history = []) {
       status: 'active',
     });
     return {
-      voiceText: `New batch ${newBatch.title} has been created with a price of ${price.toLocaleString('en-IN')} rupees, Admin.`,
-      visualReply: `Created Batch **${newBatch.title}** (₹${price.toLocaleString('en-IN')}).`,
-      action: "CREATE_BATCH",
-      targetView: "batches",
+      voiceText: `Created batch ${newBatch.title} priced at ${price.toLocaleString('en-IN')} rupees.`,
+      visualReply: `Created Batch **${newBatch.title}** (**₹${price.toLocaleString('en-IN')}**).`,
+      action: 'CREATE_BATCH',
+      targetView: 'batches',
     };
   }
 
@@ -244,327 +480,376 @@ export async function askPochi(query = '', adminUser, history = []) {
     const deleted = await Batch.findOneAndDelete({ title: new RegExp(searchName, 'i') });
     if (deleted) {
       return {
-        voiceText: `I have deleted the batch ${deleted.title} from your platform, Admin.`,
+        voiceText: `Deleted batch ${deleted.title}.`,
         visualReply: `Deleted Batch **${deleted.title}**.`,
-        action: "DELETE_BATCH",
-        targetView: "batches",
+        action: 'DELETE_BATCH',
+        targetView: 'batches',
       };
     }
   }
 
-  // Update Policy
-  const policyDiscountMatch = q.match(/(?:set|update|change)\s+policy\s+max\s+discount\s+to\s+(\d+)%/i);
+  // Update Revenue Recovery Max Discount
+  const policyDiscountMatch = qLow.match(/(?:set|update|change)\s+policy\s+max\s+discount\s+to\s+(\d+)%/i);
   if (policyDiscountMatch) {
     const val = Number(policyDiscountMatch[1]);
     await updatePolicy({ maxDiscountPercent: val });
     return {
-      voiceText: `I have updated your AI recovery policy to allow up to ${val} percent maximum discount.`,
-      visualReply: `Updated Policy: Max Discount set to **${val}%**.`,
-      action: "UPDATE_POLICY",
-      targetView: "revenue",
+      voiceText: `Updated recovery policy max discount to ${val} percent.`,
+      visualReply: `Updated Revenue Recovery Policy: Max Discount set to **${val}%**.`,
+      action: 'UPDATE_POLICY',
+      targetView: 'revenue-recovery',
     };
   }
 
-  // Instagram Growth Agent Actions: Navigate / start / stop / publish next queued
-  if (/(?:draft|create|generate)\s+(?:a\s+)?(?:new\s+)?(?:quote|post|reel)(?:\s+on|\s+about)?\s*(.*)/i.test(q)) {
+  // Reply to latest unreplied student doubt
+  const replyDoubtMatch = q.match(/reply\s+(?:to\s+)?(?:latest\s+|top\s+)?doubt(?:\s+saying|\s+with|:)?\s+(.+)/i);
+  if (replyDoubtMatch) {
+    const latestDoubt = await Doubt.findOne({ replied: false }).sort({ createdAt: -1 });
+    if (!latestDoubt) {
+      return {
+        voiceText: 'There are no unreplied student doubts waiting right now.',
+        visualReply: 'No pending student doubts to reply to.',
+        action: 'NONE',
+        targetView: null,
+      };
+    }
+    latestDoubt.reply = replyDoubtMatch[1].trim();
+    latestDoubt.replied = true;
+    await latestDoubt.save();
     return {
-      voiceText: "Opening Instagram Agent so you can upload a single clip or merge multiple clips in sequence.",
-      visualReply: "Opened **Instagram Agent** (Multi-Clip Merger & Daily Queue).",
-      action: "NAVIGATE_VIEW",
-      targetView: "instagram",
+      voiceText: `Replied to ${latestDoubt.username}'s doubt about ${latestDoubt.subject}.`,
+      visualReply: `Replied to **${latestDoubt.username}** (*${latestDoubt.subject}*): "${latestDoubt.reply}"`,
+      action: 'NONE',
+      targetView: 'admin',
     };
   }
 
-  if (/(?:start|turn on|activate|enable)\s+(?:the\s+)?instagram(?:\s+agent|\s+growth\s+agent)?/i.test(q)) {
+  // Instagram Actions (Start / Stop / Refresh Token / Sync Followers / Set Time / Publish Queue #1)
+  if (/(?:refresh|renew|extend)\s+(?:the\s+)?(?:insta|instagram)(?:\s+access)?\s+token/i.test(qLow)) {
+    const refRes = await refreshAndSaveMetaToken();
+    return {
+      voiceText: refRes.message,
+      visualReply: `Instagram Token Refreshed: **${refRes.message}**`,
+      action: 'REFRESH_VIEW',
+      targetView: 'instagram-agent',
+    };
+  }
+  if (/(?:sync|refresh)\s+(?:the\s+)?(?:insta|instagram)\s+followers?/i.test(qLow)) {
+    const snap = await getInstagramSnapshot(true);
+    return {
+      voiceText: `@${snap.username || 'quietframes.ai'} currently has ${snap.followers ?? 0} followers and ${snap.mediaCount ?? 0} posts.`,
+      visualReply: `Instagram **@${snap.username}**: **${snap.followers ?? '—'} Followers** · **${snap.follows ?? '—'} Following** · **${snap.mediaCount ?? 0} Posts**`,
+      action: 'REFRESH_VIEW',
+      targetView: 'instagram-agent',
+    };
+  }
+  if (/(?:start|turn on|activate|enable)\s+(?:the\s+)?instagram(?:\s+agent|\s+auto.?poster|\s+queue)?/i.test(qLow)) {
     await startInstagramAgent();
     return {
-      voiceText: "Instagram Growth Agent is now running and scheduled for autonomous daily posting.",
-      visualReply: "Started **Instagram Growth Agent** (Autonomous daily publishing enabled).",
-      action: "NAVIGATE_VIEW",
-      targetView: "instagram",
+      voiceText: 'Instagram daily queue auto-poster is now active.',
+      visualReply: 'Started **Instagram Daily Queue Auto-Poster**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'instagram-agent',
     };
   }
-
-  if (/(?:stop|pause|turn off|disable)\s+(?:the\s+)?instagram(?:\s+agent|\s+growth\s+agent)?/i.test(q)) {
+  if (/(?:stop|pause|turn off|disable)\s+(?:the\s+)?instagram(?:\s+agent|\s+auto.?poster|\s+queue)?/i.test(qLow)) {
     await stopInstagramAgent();
     return {
-      voiceText: "I have paused the Instagram Growth Agent.",
-      visualReply: "Paused **Instagram Growth Agent**.",
-      action: "NAVIGATE_VIEW",
-      targetView: "instagram",
+      voiceText: 'Instagram daily queue auto-poster has been paused.',
+      visualReply: 'Paused **Instagram Daily Queue Auto-Poster**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'instagram-agent',
     };
   }
-
-  if (/(?:publish|post)\s+(?:now|due|scheduled|latest)(?:\s+post|\s+quote|\s+reel)?/i.test(q)) {
+  const igTimeMatch = qLow.match(/(?:set|change)\s+(?:the\s+)?instagram\s+(?:daily\s+)?(?:post\s+)?time\s+to\s+(\d{1,2}:\d{2})/i);
+  if (igTimeMatch) {
+    const cfg = await getInstagramConfig();
+    cfg.dailyPostTime = igTimeMatch[1].padStart(5, '0');
+    await cfg.save();
+    return {
+      voiceText: `Instagram daily queue post time set to ${cfg.dailyPostTime} IST.`,
+      visualReply: `Instagram daily auto-post time set to **${cfg.dailyPostTime} IST**.`,
+      action: 'REFRESH_VIEW',
+      targetView: 'instagram-agent',
+    };
+  }
+  if (/(?:publish|post)\s+(?:next|now|due|latest)?\s*(?:instagram|insta)\s*(?:queue|reel|story|post|video)?/i.test(qLow) ||
+      (/(?:publish|post)\s+(?:next|now|queued)\s+(?:reel|story)/i.test(qLow))) {
     const nextItem = await getNextQueuedItem(InstagramContent);
     if (!nextItem) {
       return {
-        voiceText: "There are no queued videos in the Instagram queue right now.",
-        visualReply: "Your Instagram daily queue is empty.",
-        action: "NAVIGATE_VIEW",
-        targetView: "instagram",
+        voiceText: 'Your Instagram daily queue is empty.',
+        visualReply: 'No queued videos in **Instagram Agent**.',
+        action: 'NAVIGATE_VIEW',
+        targetView: 'instagram-agent',
       };
     }
-    await publishContent(nextItem);
+    await publishInstagramContent(nextItem);
     return {
       voiceText: `Published Queue #${nextItem.queuePosition || 1} "${nextItem.topic}" to Instagram.`,
       visualReply: `Published **${nextItem.topic}** to Instagram.`,
-      action: "NAVIGATE_VIEW",
-      targetView: "instagram",
+      action: 'REFRESH_VIEW',
+      targetView: 'instagram-agent',
     };
   }
 
-  // 2. Navigation & System Control intents
-  if (/log\s*out|sign\s*out|logout me|log me out/i.test(q)) {
-    return {
-      voiceText: `Logging you out now, ${adminUser?.name || 'Admin'}. Have a wonderful day!`,
-      visualReply: `Logging out Admin...`,
-      action: "LOGOUT",
-      targetView: null,
-    };
-  }
-  if (/take me to revenue|open revenue|show revenue|revenue recovery/i.test(q)) {
-    return {
-      voiceText: "Switching to the AI Revenue Recovery dashboard now.",
-      visualReply: "Navigating to AI Revenue Recovery Dashboard.",
-      action: "NAVIGATE_VIEW",
-      targetView: "revenue",
-    };
-  }
-  if (/take me to instagram|open instagram|show instagram|insta agent/i.test(q)) {
-    return {
-      voiceText: "Opening Instagram Growth Agent now.",
-      visualReply: "Navigating to Instagram Growth Agent.",
-      action: "NAVIGATE_VIEW",
-      targetView: "instagram",
-    };
-  }
-  if (/take me to client|open client|client agent|project enquiries|freelance/i.test(q)) {
-    return {
-      voiceText: "Opening AI Client Agent and freelance project studio.",
-      visualReply: "Navigating to AI Client Agent.",
-      action: "NAVIGATE_VIEW",
-      targetView: "client_agent",
-    };
-  }
-  if (/take me to dreams|open dreams|show dreams|ultimate dreams/i.test(q)) {
-    return {
-      voiceText: "Opening Ultimate Dreams media hub.",
-      visualReply: "Navigating to Ultimate Dreams.",
-      action: "NAVIGATE_VIEW",
-      targetView: "dreams",
-    };
-  }
-  if (/file\s*manager|files|upload\s*file|documents/i.test(q) || (/go to|open|show/i.test(q) && /file/i.test(q))) {
-    return {
-      voiceText: "Opening File Manager page now.",
-      visualReply: "Navigating to File Manager.",
-      action: "NAVIGATE_VIEW",
-      targetView: "files",
-    };
-  }
-  if (/best\s*notes|notes|study\s*material|pdf\s*notes/i.test(q) || (/go to|open|show/i.test(q) && /notes/i.test(q))) {
-    return {
-      voiceText: "Opening Best Notes page now.",
-      visualReply: "Navigating to Best Notes.",
-      action: "NAVIGATE_VIEW",
-      targetView: "notes",
-    };
-  }
-  if (/admin\s*dashboard|dashboard|main\s*panel/i.test(q) || (/go to|open|show/i.test(q) && /dashboard/i.test(q))) {
-    return {
-      voiceText: "Opening Admin Dashboard overview.",
-      visualReply: "Navigating to Admin Dashboard.",
-      action: "NAVIGATE_VIEW",
-      targetView: "admin",
-    };
-  }
-  if (/take me to batches|open batches|show batches|courses/i.test(q) || (/go to|open|show/i.test(q) && /batches/i.test(q))) {
-    return {
-      voiceText: "Opening Courses and Batches manager.",
-      visualReply: "Navigating to Batches.",
-      action: "NAVIGATE_VIEW",
-      targetView: "batches",
-    };
-  }
-
-  // 2. Specific metrics queries
-  if (/revenue.*recover|how much.*recover|kitna.*recover/i.test(q)) {
-    const formatted = revPaise.toLocaleString('en-IN');
-    return {
-      voiceText: `We have recovered ${formatted} rupees so far from failed payment interventions, and there are ${pendingCount} signals waiting in your approval queue.`,
-      visualReply: `Total Revenue Recovered: **₹${formatted}** · Pending Approvals: **${pendingCount}**`,
-      action: "NONE",
-      targetView: null,
-    };
-  }
-
-  if (/approval|pending|gated/i.test(q) && /how many|what|are there|check|pending/i.test(q)) {
-    if (pendingCount === 0) {
+  // YouTube Actions (Start / Stop / Sync Subscribers / Set Time / Publish Queue #1)
+  if (/(?:sync|refresh)\s+(?:the\s+)?(?:youtube|yt)\s+(?:channel|subscribers?)/i.test(qLow)) {
+    const prof = await syncChannelSnapshot();
+    if (!prof.connected) {
       return {
-        voiceText: "Your approval queue is completely clear. No payments are waiting for human authorization.",
-        visualReply: "Approval Queue: **0 Pending** · All actions within auto-approve policy bounds.",
-        action: "NONE",
-        targetView: null,
+        voiceText: 'YouTube OAuth is not connected yet. Open YouTube Agent and click Connect YouTube OAuth.',
+        visualReply: 'YouTube OAuth is not connected yet.',
+        action: 'NAVIGATE_VIEW',
+        targetView: 'youtube-agent',
       };
     }
-    const first = context.revenueRecovery?.pendingApprovalsList?.[0];
-    const detail = first ? `For example, ${first.customer} for ${first.amountRupees} rupees due to ${first.reason}.` : '';
     return {
-      voiceText: `You have ${pendingCount} transactions waiting for authorization. ${detail}`,
-      visualReply: `**${pendingCount} Pending Approvals** in human review queue.`,
-      action: "NONE",
-      targetView: null,
+      voiceText: `${prof.title} has ${prof.subscriberCount} subscribers and ${prof.viewCount} views across ${prof.videoCount} videos.`,
+      visualReply: `YouTube **${prof.title}**: **${prof.subscriberCount} Subscribers** · **${prof.viewCount} Views** · **${prof.videoCount} Videos**`,
+      action: 'REFRESH_VIEW',
+      targetView: 'youtube-agent',
     };
   }
-
-  if (/promise.*pay|committed|who will pay/i.test(q)) {
-    const promises = context.revenueRecovery?.upcomingPromisesList || [];
-    if (promises.length === 0) {
+  if (/(?:start|turn on|activate|enable)\s+(?:the\s+)?(?:youtube|yt)(?:\s+agent|\s+auto.?poster|\s+queue)?/i.test(qLow)) {
+    await startYouTubeAgent();
+    return {
+      voiceText: 'YouTube daily queue auto-poster is now active.',
+      visualReply: 'Started **YouTube Daily Queue Auto-Poster**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'youtube-agent',
+    };
+  }
+  if (/(?:stop|pause|turn off|disable)\s+(?:the\s+)?(?:youtube|yt)(?:\s+agent|\s+auto.?poster|\s+queue)?/i.test(qLow)) {
+    await stopYouTubeAgent();
+    return {
+      voiceText: 'YouTube daily queue auto-poster has been paused.',
+      visualReply: 'Paused **YouTube Daily Queue Auto-Poster**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'youtube-agent',
+    };
+  }
+  const ytTimeMatch = qLow.match(/(?:set|change)\s+(?:the\s+)?(?:youtube|yt)\s+(?:daily\s+)?(?:post\s+)?time\s+to\s+(\d{1,2}:\d{2})/i);
+  if (ytTimeMatch) {
+    const cfg = await getYouTubeConfig();
+    cfg.dailyPostTime = ytTimeMatch[1].padStart(5, '0');
+    await cfg.save();
+    return {
+      voiceText: `YouTube daily queue post time set to ${cfg.dailyPostTime} IST.`,
+      visualReply: `YouTube daily auto-post time set to **${cfg.dailyPostTime} IST**.`,
+      action: 'REFRESH_VIEW',
+      targetView: 'youtube-agent',
+    };
+  }
+  if (/(?:publish|post)\s+(?:next|now|due|latest)?\s*(?:youtube|yt)\s*(?:queue|short|video)?/i.test(qLow)) {
+    const nextYt = await getNextQueuedItem(YouTubeContent);
+    if (!nextYt) {
       return {
-        voiceText: "There are currently no active promise-to-pay commitments registered.",
-        visualReply: "No pending payment promises.",
-        action: "NONE",
-        targetView: null,
+        voiceText: 'Your YouTube daily queue is empty.',
+        visualReply: 'No queued videos in **YouTube Agent**.',
+        action: 'NAVIGATE_VIEW',
+        targetView: 'youtube-agent',
       };
     }
-    const first = promises[0];
+    const pub = await publishYouTubeContent(nextYt);
     return {
-      voiceText: `You have ${promises.length} customer payment commitments. ${first.customer} promised to pay ${first.amountRupees} rupees on ${first.promisedDate}.`,
-      visualReply: `**${promises.length} Active Promises** · Next due: ${first.customer} (${first.amountRupees}) on ${first.promisedDate}`,
-      action: "NONE",
-      targetView: null,
+      voiceText: `Published Queue #${nextYt.queuePosition || 1} "${pub.title}" to YouTube.`,
+      visualReply: `Published **${pub.title}** to YouTube: ${pub.youtubeUrl}`,
+      action: 'REFRESH_VIEW',
+      targetView: 'youtube-agent',
     };
   }
 
-  if (/retry|scheduling|mandate|window|8\s*30|10\s*30|how.*recovery.*work/i.test(q)) {
+  // Navigation Commands (all 9 admin sections + logout)
+  if (/log\s*out|sign\s*out|logout me|log me out/i.test(qLow)) {
     return {
-      voiceText: "Immediate retries and manual admin approvals run as soon as triggered or approved by you. Mandate and scheduled retries get queued for the next 08:30 AM to 10:30 AM IST banking window or salary cycle day, and are processed automatically by our background worker during that exact window.",
-      visualReply: "⚡ **Immediate Retries & Manual Approvals**: Execute instantly on trigger/approval.\n⏱️ **Mandate & Scheduled Retries**: Queued for the **08:30 AM - 10:30 AM IST** banking window.",
-      action: "NONE",
+      voiceText: `Logging you out now, ${adminUser?.name || 'Admin'}.`,
+      visualReply: 'Logging out Admin...',
+      action: 'LOGOUT',
       targetView: null,
     };
   }
-
-  if (/student|user|registered/i.test(q) && /how many|total|count/i.test(q)) {
+  if (/^(?:take me to|open|go to|show)\s+(?:the\s+)?(?:youtube|yt)/i.test(qLow) || /(?:open|go to)\s+youtube\s*agent/i.test(qLow)) {
     return {
-      voiceText: `There are currently ${studentTotal} registered students enrolled across ${batchTotal} active batches on your platform.`,
-      visualReply: `Total Registered Students: **${studentTotal}** · Active Batches: **${batchTotal}**`,
-      action: "NONE",
-      targetView: null,
+      voiceText: 'Opening YouTube Agent now.',
+      visualReply: 'Navigating to **YouTube Agent**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'youtube-agent',
+    };
+  }
+  if (/^(?:take me to|open|go to|show)\s+(?:the\s+)?(?:instagram|insta)/i.test(qLow) || /(?:open|go to)\s+insta(?:gram)?\s*agent/i.test(qLow)) {
+    return {
+      voiceText: 'Opening Instagram Agent now.',
+      visualReply: 'Navigating to **Instagram Agent**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'instagram-agent',
+    };
+  }
+  if (/take me to revenue|open revenue|show revenue|go to revenue/i.test(qLow)) {
+    return {
+      voiceText: 'Opening AI Revenue Recovery dashboard.',
+      visualReply: 'Navigating to **Revenue Recovery**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'revenue-recovery',
+    };
+  }
+  if (/take me to client|open client|go to client|open.*client agent/i.test(qLow)) {
+    return {
+      voiceText: 'Opening AI Client Agent studio.',
+      visualReply: 'Navigating to **AI Client Agent**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'client-agent',
+    };
+  }
+  if (/take me to dreams|open dreams|show dreams|ultimate dreams/i.test(qLow)) {
+    return {
+      voiceText: 'Opening Ultimate Dreams media hub.',
+      visualReply: 'Navigating to **Ultimate Dreams**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'dreams',
+    };
+  }
+  if (/^(?:take me to|open|go to|show)\s+(?:the\s+)?file\s*manager/i.test(qLow)) {
+    return {
+      voiceText: 'Opening File Manager now.',
+      visualReply: 'Navigating to **File Manager**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'files',
+    };
+  }
+  if (/^(?:take me to|open|go to|show)\s+(?:the\s+)?(?:best\s*)?notes/i.test(qLow)) {
+    return {
+      voiceText: 'Opening Best Notes manager.',
+      visualReply: 'Navigating to **Best Notes**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'notes',
+    };
+  }
+  if (/^(?:take me to|open|go to|show)\s+(?:the\s+)?admin\s*dashboard/i.test(qLow)) {
+    return {
+      voiceText: 'Opening Admin Dashboard overview.',
+      visualReply: 'Navigating to **Admin Dashboard**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'admin',
+    };
+  }
+  if (/^(?:take me to|open|go to|show)\s+(?:the\s+)?batches/i.test(qLow)) {
+    return {
+      voiceText: 'Opening Batches and Courses manager.',
+      visualReply: 'Navigating to **Batches**.',
+      action: 'NAVIGATE_VIEW',
+      targetView: 'batches',
     };
   }
 
-  if (/instagram|reel|viral|post/i.test(q) && /what|how|show|status|performance/i.test(q)) {
-    const recent = context.instagramAgent?.recentPosts || [];
-    const count = context.instagramAgent?.totalPostsCreated || 0;
-    return {
-      voiceText: `Your Instagram Growth Agent is targeting the ${instaNiche} niche, with ${count} reels generated and scheduled.`,
-      visualReply: `Instagram Niche: **${instaNiche}** · Total Posts Generated: **${count}**`,
-      action: "NONE",
-      targetView: null,
-    };
-  }
-
-  // 3D Visualization & Interactive Simulation Intent
-  if (/(show|view|display|render|see|open|rotate|browse).*(3d|three\s*d|3-d|animation|simulation|model)/i.test(q) || /(3d|three\s*d|3-d)\s+(view|model|animation|image|heart|car|planet|atom|robot|dna|earth|galaxy|tree|building)/i.test(q)) {
-    const cleanTopic = q.replace(/(show me|show|display|render|in|animation|3d|three d|3-d|view|image|of|a|an|the|model|please|can you|pochi)/gi, '').trim() || 'Interactive 3D Simulation';
+  // 3D Visualization Intent
+  if (/(show|view|display|render|see|open|rotate|browse).*(3d|three\s*d|3-d|animation|simulation|model)/i.test(qLow) ||
+      /(3d|three\s*d|3-d)\s+(view|model|animation|image|heart|car|planet|atom|robot|dna|earth|galaxy|tree|building)/i.test(qLow)) {
+    const cleanTopic = q.replace(/\b(show me|show|display|render|in|animation|3d|three d|3-d|view|image|of|a|an|the|model|please|can you|pochi|puchi)\b/gi, '').replace(/\s+/g, ' ').trim() || 'Interactive 3D Simulation';
     const formattedTitle = cleanTopic.charAt(0).toUpperCase() + cleanTopic.slice(1);
     return {
-      voiceText: `Rendering an interactive 3D model of ${formattedTitle}. You can rotate it 360 degrees, zoom, and explore it in 3D right on your screen.`,
-      visualReply: `Rendering interactive 3D simulation for **${formattedTitle}**. Drag to rotate 360°, scroll to zoom, and toggle wireframe or lighting modes.`,
-      action: "SHOW_3D_MODEL",
+      voiceText: `Rendering interactive 3D simulation of ${formattedTitle}.`,
+      visualReply: `Rendering 3D model for **${formattedTitle}**. Drag to rotate 360° and scroll to zoom.`,
+      action: 'SHOW_3D_MODEL',
       model3d: {
         title: formattedTitle,
         query: cleanTopic.toLowerCase(),
         type: cleanTopic.toLowerCase(),
         animation: true,
         interactive: true,
-        description: "Interactive 3D simulation with 360° orbit rotation, zoom, and real-time lighting.",
+        description: 'Interactive 3D simulation with 360° orbit rotation, zoom, and lighting controls.',
       },
     };
   }
 
-  // 3. General Intelligence & Omniscient LLM Query
-  const systemPrompt = `You are "Pochi", the world-class executive Apple Siri-style voice AI assistant exclusively built for the Admin of EduPortal (${adminUser?.name || 'Admin'}).
+  // ═════════════════════════════════════════════════════════════
+  // 2. OMNISCIENT LIVE CONTEXT BRIEFING & AI ENGINE
+  // ═════════════════════════════════════════════════════════════
+  const context = await getPochiAdminContext();
 
-YOUR CAPABILITIES & EXECUTION RULES:
-1. Interactive 3D Visualizations: When the admin asks to see/show anything in 3D (e.g. "show 3D heart", "3D car", "3D view of planet"), set action to "SHOW_3D_MODEL" and include "model3d": { "title": "Topic", "query": "topic" }.
-2. Immediate Retries & Manual Admin Approvals: Run as soon as triggered or approved by the Admin in the dashboard.
-3. Omniscient real-time knowledge of this Admin Dashboard:
-   - Revenue Recovery: ₹${revPaise.toLocaleString('en-IN')} recovered (${pendingCount} pending approvals)
-   - Students & Batches: ${studentTotal} registered students across ${batchTotal} active batches
-   - Instagram Growth Agent: active in "${instaNiche}" (${context.instagramAgent?.totalPostsCreated || 0} reels created)
-   - AI Client Studio: ${clientProjectCount} client projects
-4. World-class General Intelligence: You can answer ANY question the admin asks (general knowledge, coding, science, business, explanations, greetings, casual talk, jokes, math, advice).
+  // Instant full platform brief shortcut
+  if (/^(?:full\s*(?:platform\s*)?brief|overview|status|everything|summary|report)$/i.test(qLow)) {
+    const po = context.platformOverview || {};
+    const rev = context.revenueRecovery || {};
+    const ig = context.instagramAgent || {};
+    const yt = context.youtubeAgent || {};
+    const cl = context.clientAgent || {};
+    return {
+      voiceText: `Admin briefing ready. You have ${po.totalStudents || 0} students across ${po.totalBatches || 0} batches, ${po.unrepliedDoubtsCount || 0} unreplied doubts, ₹${(rev.totalRecoveredRupees || 0).toLocaleString('en-IN')} recovered, @${ig.username} has ${ig.followers ?? 0} followers with ${ig.queueCount || 0} queued, YouTube ${yt.channelTitle} has ${yt.subscribers || 0} subscribers with ${yt.queueCount || 0} queued, and ${cl.totalProjects || 0} client projects.`,
+      visualReply: [
+        `**Platform Overview (${context.generatedAtIST || 'Live'})**`,
+        `- **Students & Sales:** ${po.totalStudents || 0} students · ${po.totalBatches || 0} batches · ${po.totalPurchases || 0} purchases (**₹${(po.totalCourseSalesRupees || 0).toLocaleString('en-IN')}**) · **${po.unrepliedDoubtsCount || 0} unreplied doubts**`,
+        `- **Instagram (@${ig.username}):** **${ig.followers ?? '—'} followers** · Token: \`${ig.tokenType || 'USER'}\` · Auto-Poster: ${ig.autoPosterRunning ? `Active (${ig.dailyPostTimeIST} IST)` : 'Paused'} · **${ig.queueCount || 0} queued**`,
+        `- **YouTube (${yt.channelTitle}):** **${yt.subscribers || 0} subscribers** (${yt.channelViews || 0} views) · Auto-Poster: ${yt.autoPosterRunning ? `Active (${yt.dailyPostTimeIST} IST)` : 'Paused'} · **${yt.queueCount || 0} queued**`,
+        `- **Revenue Recovery:** **₹${(rev.totalRecoveredRupees || 0).toLocaleString('en-IN')}** recovered · **${rev.pendingApprovalsCount || 0} approvals waiting** · Max discount ${rev.policyBounds?.maxDiscount || '10%'}`,
+        `- **AI Client Agent:** **${cl.totalLeads || 0} leads** (${cl.newLeadsCount || 0} new) · **${cl.totalProjects || 0} projects**`,
+      ].join('\n'),
+      action: 'NONE',
+      targetView: null,
+    };
+  }
 
-RESPONSE DIRECTIVES:
-- Always answer directly, smartly, and conversationally in 1-2 spoken sentences (like Siri or ChatGPT voice mode).
-- Respond in either pure spoken English or smooth Hinglish depending on how the admin speaks.
-- Return a JSON object:
+  const systemPrompt = `You are "Pochi" (also called Puchi), the omniscient executive AI copilot built exclusively for the Admin (${adminUser?.name || 'Admin'}) of this platform.
+
+You know EVERY SINGLE detail—big or small—across the entire Admin system, live database state, UI buttons, queues, tokens, policies, doubts, sales, files, and workflows.
+
+${ADMIN_SYSTEM_BLUEPRINT}
+
+LIVE REAL-TIME ADMIN DATABASE SNAPSHOT (JSON):
+${JSON.stringify(context)}
+
+DIRECTIVE RULES:
+1. Answer ANY question accurately using exact live numbers, names, titles, errors, positions, prices, or workflows from the LIVE SNAPSHOT above. NEVER invent counts or statuses not present in the snapshot; if something is 0 or not yet configured, state it plainly.
+2. You can give short, natural spoken summaries in "voiceText" (1-3 sentences, no markdown symbols or raw URLs) AND detailed crisp markdown bullets in "visualReply" (so the Admin gets every exact figure visually AND clean voice playback).
+3. Support natural Hindi/Hinglish or English depending on how the Admin asks.
+4. Set "action" cleanly:
+   - "NAVIGATE_VIEW" with exact "targetView" ("admin", "files", "instagram-agent", "youtube-agent", "client-agent", "dreams", "batches", "notes", "revenue-recovery") ONLY when the user wants to open/visit a page.
+   - "SHOW_3D_MODEL" with "model3d": { "title": "...", "query": "..." } for 3D visual requests.
+   - Otherwise "NONE" with "targetView": null.
+5. Output ONLY valid JSON:
 {
-  "voiceText": "Crisp 1-2 sentence spoken answer to read aloud to the admin.",
-  "visualReply": "Short summary text.",
+  "voiceText": "Crisp spoken summary for text-to-speech.",
+  "visualReply": "Accurate markdown response with exact figures and details.",
   "action": "NONE" | "NAVIGATE_VIEW" | "SHOW_3D_MODEL",
-  "targetView": null | "revenue" | "instagram" | "client_agent" | "dreams" | "batches",
+  "targetView": null | "admin" | "files" | "instagram-agent" | "youtube-agent" | "client-agent" | "dreams" | "batches" | "notes" | "revenue-recovery",
   "model3d": null | { "title": "string", "query": "string" }
 }`;
 
+  // 1. Primary: Google Gemini / Antigravity Live API
+  const geminiReply = await askGeminiWithContext(systemPrompt, history, q);
+  if (geminiReply) return geminiReply;
+
+  // 2. Secondary: Groq
   const messages = [
     { role: 'system', content: systemPrompt },
-    ...history.slice(-4).map((h) => ({
+    ...history.slice(-6).map((h) => ({
       role: h.role === 'user' ? 'user' : 'assistant',
       content: typeof h.content === 'string' ? h.content : JSON.stringify(h.content),
     })),
-    { role: 'user', content: query },
+    { role: 'user', content: q },
   ];
 
-  // 1. Try Groq with multiple verified models & robust JSON/text parser
   if (process.env.GROQ_API_KEY && !process.env.GROQ_API_KEY.includes('your_')) {
     const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-    const groqModels = [
-      'qwen/qwen3.8-27b',
-      'openai/gpt-oss-120b',
-      'openai/gpt-oss-20b',
-      'groq/compound-mini',
-      'qwen/qwen3.6-27b',
-      'llama-3.3-70b-versatile',
-      'llama-3.1-8b-instant',
-    ];
-
+    const groqModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
     for (const model of groqModels) {
       try {
         const completion = await groq.chat.completions.create({
           model,
-          temperature: 0.3,
+          temperature: 0.25,
           messages,
         });
-        const rawContent = completion.choices?.[0]?.message?.content || '';
-        const parsed = cleanLlmJson(rawContent);
-        if (parsed && (parsed.voiceText || parsed.visualReply)) {
-          return parsed;
+        const raw = completion.choices?.[0]?.message?.content || '';
+        const parsed = cleanLlmJson(raw);
+        if (parsed && (parsed.voiceText || parsed.visualReply)) return parsed;
+        if (raw.trim().length > 2) {
+          return { voiceText: raw.trim(), visualReply: raw.trim(), action: 'NONE', targetView: null };
         }
-        // If the model replied in natural text instead of JSON:
-        const cleanText = rawContent
-          .replace(/<think>[\s\S]*?<\/think>/gi, '')
-          .replace(/```json/gi, '')
-          .replace(/```/g, '')
-          .trim();
-        if (cleanText && cleanText.length > 2) {
-          return {
-            voiceText: cleanText,
-            visualReply: cleanText,
-            action: 'NONE',
-            targetView: null,
-          };
-        }
-      } catch (err) {
-        // try next model
-      }
+      } catch (_) {}
     }
   }
 
-  // 2. Try OpenRouter Fallback
+  // 3. Tertiary: OpenRouter
   if (process.env.OPENROUTER_API_KEY && !process.env.OPENROUTER_API_KEY.includes('your_')) {
     try {
       const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -572,51 +857,29 @@ RESPONSE DIRECTIVES:
         headers: {
           Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
           'Content-Type': 'application/json',
-          'X-Title': 'Pochi Voice Assistant',
+          'X-Title': 'Pochi Admin Assistant',
         },
         body: JSON.stringify({
           model: 'nvidia/nemotron-nano-9b-v2:free',
-          temperature: 0.3,
+          temperature: 0.25,
           messages,
         }),
       });
       const data = await response.json();
-      const rawContent = data.choices?.[0]?.message?.content || '';
-      const parsed = cleanLlmJson(rawContent);
-      if (parsed && (parsed.voiceText || parsed.visualReply)) {
-        return parsed;
+      const raw = data?.choices?.[0]?.message?.content || '';
+      const parsed = cleanLlmJson(raw);
+      if (parsed && (parsed.voiceText || parsed.visualReply)) return parsed;
+      if (raw.trim().length > 2) {
+        return { voiceText: raw.trim(), visualReply: raw.trim(), action: 'NONE', targetView: null };
       }
-      const cleanText = rawContent
-        .replace(/<think>[\s\S]*?<\/think>/gi, '')
-        .replace(/```json/gi, '')
-        .replace(/```/g, '')
-        .trim();
-      if (cleanText && cleanText.length > 2) {
-        return {
-          voiceText: cleanText,
-          visualReply: cleanText,
-          action: 'NONE',
-          targetView: null,
-        };
-      }
-    } catch (err) {
-      console.warn('OpenRouter Pochi fallback failed:', err.message);
-    }
+    } catch (_) {}
   }
 
-  // Conversational Default fallback for greetings and queries
-  if (/hi|hello|hey|namaste|kaise ho/i.test(q)) {
-    return {
-      voiceText: `Hello ${adminUser?.name || 'Admin'}! I am Pochi. What would you like me to do or check for you today?`,
-      visualReply: `Hello Admin! Ask me anything about your platform, revenue recovery, or general knowledge.`,
-      action: 'NONE',
-      targetView: null,
-    };
-  }
-
+  // Final graceful factual fallback
+  const po = context.platformOverview || {};
   return {
-    voiceText: `I heard your question, ${adminUser?.name || 'Admin'}. All your systems are running normally with ${revPaise.toLocaleString('en-IN')} rupees recovered.`,
-    visualReply: `Platform Status: All systems operational. Recovered: ₹${revPaise.toLocaleString('en-IN')}`,
+    voiceText: `Hello ${adminUser?.name || 'Admin'}. You have ${po.totalStudents || 0} students, ${po.unrepliedDoubtsCount || 0} unreplied doubts, and ₹${(context.revenueRecovery?.totalRecoveredRupees || 0).toLocaleString('en-IN')} recovered.`,
+    visualReply: `Platform Live: **${po.totalStudents || 0} students** · **${po.totalBatches || 0} batches** · **${po.unrepliedDoubtsCount || 0} unreplied doubts** · Recovered: **₹${(context.revenueRecovery?.totalRecoveredRupees || 0).toLocaleString('en-IN')}**`,
     action: 'NONE',
     targetView: null,
   };

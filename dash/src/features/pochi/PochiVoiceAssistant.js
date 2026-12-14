@@ -1,29 +1,38 @@
 // PochiVoiceAssistant.js
 // ─────────────────────────────────────────────────────────────
-// "Pochi" — Exact Apple Siri Obsidian Glass Voice Assistant
-// • Pixel-perfect match with official Apple iOS Siri Orb
-// • Fluid layered iridescent ribbons (Cyan, Magenta, Mint)
-// • Brilliant white-hot glowing core flare
-// • Specular glass reflections and 3D depth
-// • 1-Tap Activator + Ctrl+Space + Voice-in Voice-out
+// "Pochi / Puchi" — Omniscient Executive Admin AI Copilot
+// • Pixel-perfect Apple Obsidian Siri Sphere orb
+// • Works via Voice (Web Speech) AND Interactive Text Chat HUD
+// • Keeps conversation history, renders rich markdown answers,
+//   one-tap quick briefings, voice mute/unmute, & live admin control!
 // ─────────────────────────────────────────────────────────────
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Box, Typography, Fade } from "@mui/material";
+import { Box, Chip, CircularProgress, Fade, IconButton, Typography } from "@mui/material";
+import MicIcon from "@mui/icons-material/Mic";
+import MicOffIcon from "@mui/icons-material/MicOff";
+import SendIcon from "@mui/icons-material/Send";
+import VolumeUpIcon from "@mui/icons-material/VolumeUp";
+import VolumeOffIcon from "@mui/icons-material/VolumeOff";
+import CloseIcon from "@mui/icons-material/Close";
 import axios from "axios";
 import server from "../../shared/environment";
 import Pochi3DViewerModal from "./Pochi3DViewerModal.js";
 
-// 1-Tap Activator + Ctrl+Space Voice AI
 const VIEW_MAP = {
   revenue: "revenue-recovery",
   "revenue-recovery": "revenue-recovery",
   instagram: "instagram-agent",
   "instagram-agent": "instagram-agent",
+  insta: "instagram-agent",
+  youtube: "youtube-agent",
+  "youtube-agent": "youtube-agent",
+  yt: "youtube-agent",
   client: "client-agent",
   client_agent: "client-agent",
   "client-agent": "client-agent",
   dreams: "dreams",
+  "ultimate-dreams": "dreams",
   admin: "admin",
   dashboard: "admin",
   batches: "batches",
@@ -37,11 +46,16 @@ const VIEW_MAP = {
   filemanager: "files",
 };
 
-/**
- * Exact Apple Siri Obsidian Sphere Component
- * Renders the dark glossy glass ball with fluid multi-color ribbon waves & white-hot core
- */
-function SiriSphere({ size = 96, isSpeaking = false, isListening = false }) {
+const QUICK_PROMPTS = [
+  "Full platform brief",
+  "Instagram followers & queue",
+  "YouTube subscribers & queue",
+  "Check unreplied doubts",
+  "Revenue & approvals",
+  "Client leads & projects",
+];
+
+function SiriSphere({ size = 56, isSpeaking = false, isListening = false }) {
   const speed = isSpeaking ? "1.8s" : isListening ? "2.6s" : "4.5s";
 
   return (
@@ -65,13 +79,11 @@ function SiriSphere({ size = 96, isSpeaking = false, isListening = false }) {
         alignItems: "center",
         justifyContent: "center",
         cursor: "pointer",
+        flexShrink: 0,
         transition: "transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1)",
-        "&:hover": {
-          transform: "scale(1.06)",
-        },
+        "&:hover": { transform: "scale(1.06)" },
       }}
     >
-      {/* ── Internal Ambient Aura ── */}
       <Box
         sx={{
           position: "absolute",
@@ -81,8 +93,6 @@ function SiriSphere({ size = 96, isSpeaking = false, isListening = false }) {
           filter: "blur(6px)",
         }}
       />
-
-      {/* ── Ribbon 1: Cyan / Electric Turquoise Wave ── */}
       <Box
         sx={{
           position: "absolute",
@@ -95,8 +105,6 @@ function SiriSphere({ size = 96, isSpeaking = false, isListening = false }) {
           animation: `siriMorphOne ${speed} ease-in-out infinite alternate, siriRotateCW 8s linear infinite`,
         }}
       />
-
-      {/* ── Ribbon 2: Magenta / Coral / Violet Wave ── */}
       <Box
         sx={{
           position: "absolute",
@@ -109,8 +117,6 @@ function SiriSphere({ size = 96, isSpeaking = false, isListening = false }) {
           animation: `siriMorphTwo ${speed} ease-in-out infinite alternate 0.5s, siriRotateCCW 7s linear infinite`,
         }}
       />
-
-      {/* ── Ribbon 3: Emerald Mint / Cyan Accent Wave ── */}
       <Box
         sx={{
           position: "absolute",
@@ -123,8 +129,6 @@ function SiriSphere({ size = 96, isSpeaking = false, isListening = false }) {
           animation: `siriMorphThree ${speed} ease-in-out infinite alternate 1s, siriRotateCW 9s linear infinite`,
         }}
       />
-
-      {/* ── Center White-Hot Luminous Core Flare ── */}
       <Box
         sx={{
           position: "absolute",
@@ -138,21 +142,17 @@ function SiriSphere({ size = 96, isSpeaking = false, isListening = false }) {
           zIndex: 4,
         }}
       />
-
-      {/* ── Intense Center Sparkle ── */}
       <Box
         sx={{
           position: "absolute",
-          width: 14,
-          height: 14,
+          width: Math.max(8, size * 0.15),
+          height: Math.max(8, size * 0.15),
           borderRadius: "50%",
           background: "#ffffff",
-          boxShadow: "0 0 16px 5px #ffffff, 0 0 30px 10px rgba(0, 230, 255, 0.8)",
+          boxShadow: "0 0 12px 4px #ffffff, 0 0 22px 6px rgba(0, 230, 255, 0.75)",
           zIndex: 5,
         }}
       />
-
-      {/* ── Top Glass Crescent Specular Reflection ── */}
       <Box
         sx={{
           position: "absolute",
@@ -167,281 +167,260 @@ function SiriSphere({ size = 96, isSpeaking = false, isListening = false }) {
           zIndex: 6,
         }}
       />
-
-      {/* ── Outer Glass Sphere Vignette ── */}
-      <Box
-        sx={{
-          position: "absolute",
-          inset: 0,
-          borderRadius: "50%",
-          background: "radial-gradient(circle at 50% 50%, transparent 55%, rgba(2, 4, 10, 0.85) 90%, #010206 100%)",
-          pointerEvents: "none",
-          zIndex: 7,
-        }}
-      />
     </Box>
   );
 }
 
-export default function PochiVoiceAssistant({ onNavigate, activeView }) {
+function formatSimpleMarkdown(text = "") {
+  const escaped = String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return escaped
+    .replace(/`([^`]+)`/g, '<code style="background:rgba(255,255,255,0.12);padding:1px 5px;border-radius:4px;font-size:12px;">$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
+    .replace(/\n/g, "<br/>");
+}
+
+export default function PochiVoiceAssistant({ onNavigate }) {
   const [active, setActive] = useState(false);
   const [state, setState] = useState("idle"); // 'listening' | 'thinking' | 'speaking' | 'idle'
-  const [statusText, setStatusText] = useState("");
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const [inputText, setInputText] = useState("");
+  const [messages, setMessages] = useState([
+    {
+      role: "assistant",
+      text: "Hey Admin! I know every module, metric, queue, student doubt, purchase, YouTube & Instagram account detail. Type or speak any question or command.",
+    },
+  ]);
   const [model3dData, setModel3dData] = useState(null);
   const [show3dModal, setShow3dModal] = useState(false);
 
-  const activeRef = useRef(false);
   const stateRef = useRef("idle");
   const silenceTimerRef = useRef(null);
-  const dismissTimerRef = useRef(null);
   const speechSpeakingRef = useRef(false);
   const queryBufferRef = useRef("");
   const recognitionRef = useRef(null);
+  const messagesEndRef = useRef(null);
+  const messagesRef = useRef(messages);
 
-  activeRef.current = active;
   stateRef.current = state;
+  messagesRef.current = messages;
 
-  // Speak aloud via browser Web Speech Synthesis
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, state, active]);
+
+  const stopMic = useCallback(() => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch (_) {}
+      recognitionRef.current = null;
+    }
+  }, []);
+
   const speakVoice = useCallback(
     (text, onComplete) => {
-      if (!("speechSynthesis" in window) || !text) {
+      if (voiceMuted || !("speechSynthesis" in window) || !text) {
+        setState("idle");
         if (onComplete) onComplete();
         return;
       }
       window.speechSynthesis.cancel();
-
-      // Clean speech text
       const cleanText = text.replace(/[*_#`]/g, "").replace(/₹/g, "rupees ").trim();
       const utterance = new SpeechSynthesisUtterance(cleanText);
-
-      // Select natural Siri voice
       const voices = window.speechSynthesis.getVoices();
-      const siriVoice =
-        voices.find((v) => v.name.includes("Samantha") || v.name.includes("Karen") || v.name.includes("Victoria") || v.name.includes("Google UK English Female") || v.name.includes("Google US English")) ||
-        voices.find((v) => v.lang.startsWith("en-US") || v.lang.startsWith("en-IN") || v.lang.startsWith("en-GB")) ||
+      const preferred =
+        voices.find((v) => /Samantha|Karen|Victoria|Google UK English Female|Google US English/i.test(v.name)) ||
+        voices.find((v) => v.lang.startsWith("en-")) ||
         voices[0];
-
-      if (siriVoice) utterance.voice = siriVoice;
-      utterance.rate = 1.05;
-      utterance.pitch = 1.05;
+      if (preferred) utterance.voice = preferred;
+      utterance.rate = 1.04;
+      utterance.pitch = 1.03;
 
       utterance.onstart = () => {
         speechSpeakingRef.current = true;
         setState("speaking");
-        setStatusText(cleanText);
       };
-
       utterance.onend = () => {
         speechSpeakingRef.current = false;
         setState("idle");
         if (onComplete) onComplete();
-
-        // Auto-dismiss circular orb after finishing speech
-        if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
-        dismissTimerRef.current = setTimeout(() => {
-          setActive(false);
-          setStatusText("");
-          window.dispatchEvent(new CustomEvent("pochi-active", { detail: { active: false } }));
-        }, 2200);
       };
-
       utterance.onerror = () => {
         speechSpeakingRef.current = false;
         setState("idle");
         if (onComplete) onComplete();
-        if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
-        dismissTimerRef.current = setTimeout(() => {
-          setActive(false);
-          setStatusText("");
-          window.dispatchEvent(new CustomEvent("pochi-active", { detail: { active: false } }));
-        }, 1200);
       };
-
       window.speechSynthesis.speak(utterance);
     },
-    []
+    [voiceMuted]
   );
 
-  // Send query to Pochi AI backend
   const askPochiBackend = useCallback(
     async (query) => {
       const q = query ? query.trim() : "";
-      if (!q || q.length < 2) {
-        setState("idle");
-        return;
-      }
+      if (!q) return;
 
-      // Stop mic listener while thinking and speaking
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch (e) {}
-      }
-
+      stopMic();
+      queryBufferRef.current = "";
+      setInputText("");
+      setMessages((prev) => [...prev, { role: "user", text: q }]);
       setState("thinking");
-      setStatusText(`Thinking...`);
 
       try {
         const token = localStorage.getItem("token");
+        const historyPayload = messagesRef.current.slice(-6).map((m) => ({
+          role: m.role,
+          content: m.text,
+        }));
         const res = await axios.post(
           `${server}/api/admin/pochi/query`,
-          { query: q },
+          { query: q, history: historyPayload },
           { headers: { Authorization: `Bearer ${token}` } }
         );
 
-        const data = res.data;
-        const voiceReply = data.voiceText || data.visualReply || "All systems are running properly, Admin.";
+        const data = res.data || {};
+        const displayReply = data.visualReply || data.voiceText || "Done, Admin.";
+        const spokenReply = data.voiceText || data.visualReply || "Done.";
 
-        // Execute logout action if requested
+        setMessages((prev) => [...prev, { role: "assistant", text: displayReply }]);
+
         if (data.action === "LOGOUT") {
-          speakVoice(voiceReply, () => {
+          speakVoice(spokenReply, () => {
             setTimeout(() => {
               localStorage.removeItem("token");
               localStorage.removeItem("user");
               localStorage.removeItem("role");
               window.location.href = "/login";
-            }, 600);
+            }, 500);
           });
           return;
         }
 
-        // Execute 3D Model visualization action if requested
-        if (data.action === "SHOW_3D_MODEL" || data.model3d || /3d|three d|3-d|animation/i.test(q)) {
-          const modelPayload = data.model3d || {
-            title: q.replace(/(show me|3d|view of|animation|model)/gi, "").trim() || "3D Interactive Simulation",
-            query: q,
-            type: q,
-            description: "Drag to rotate 360°, scroll to zoom, and explore in 3D.",
-          };
-          setModel3dData(modelPayload);
+        if (data.action === "SHOW_3D_MODEL" || data.model3d) {
+          setModel3dData(
+            data.model3d || {
+              title: q,
+              query: q,
+              type: q,
+              description: "Interactive 3D simulation.",
+            }
+          );
           setShow3dModal(true);
         }
 
-        // Execute navigation action if requested
-        if (data.action === "NAVIGATE_VIEW" && data.targetView && onNavigate) {
-          const mapped = VIEW_MAP[data.targetView.toLowerCase()] || data.targetView;
+        if ((data.action === "NAVIGATE_VIEW" || data.action === "REFRESH_VIEW") && data.targetView && onNavigate) {
+          const mapped = VIEW_MAP[String(data.targetView).toLowerCase()] || data.targetView;
           setTimeout(() => {
             onNavigate(mapped);
-          }, 400);
+          }, 250);
         }
 
-        // Speak back aloud
-        speakVoice(voiceReply);
+        speakVoice(spokenReply);
       } catch (err) {
-        console.error("Pochi error:", err);
-        const errMsg = "I encountered a connection error with your admin server.";
+        const errMsg = err?.response?.data?.voiceText || "Connection error with your admin server.";
+        setMessages((prev) => [...prev, { role: "assistant", text: errMsg }]);
         speakVoice(errMsg);
       }
     },
-    [onNavigate, speakVoice]
+    [onNavigate, speakVoice, stopMic]
   );
 
-  // Start Speech Recognition when Pochi wakes up
   const startListeningSession = useCallback(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      console.warn("Web Speech API not supported in this browser.");
+      setMessages((prev) => [
+        ...prev,
+        { role: "assistant", text: "Browser voice mic is unavailable here—type directly in the box below!" },
+      ]);
       return;
     }
 
+    stopMic();
     try {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch (e) {}
-      }
-
       const rec = new SpeechRecognition();
       rec.continuous = true;
       rec.interimResults = true;
       rec.lang = navigator.language || "en-US";
+      setState("listening");
 
       rec.onresult = (event) => {
         if (speechSpeakingRef.current) return;
-
         let transcriptChunk = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
           transcriptChunk += event.results[i][0].transcript;
         }
         transcriptChunk = transcriptChunk.trim();
         if (!transcriptChunk) return;
 
-        const cleanQuery = transcriptChunk.replace(/\b(hey pochi|ok pochi|hi pochi|pochi)\b/i, "").trim();
+        const cleanQuery = transcriptChunk.replace(/\b(hey pochi|ok pochi|hi pochi|pochi|puchi)\b/gi, "").trim();
         const currentQuery = cleanQuery || transcriptChunk;
 
         if (currentQuery) {
           queryBufferRef.current = currentQuery;
-          setStatusText(currentQuery);
-
-          // Auto-submit after 950ms of silence
+          setInputText(currentQuery);
           if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
           silenceTimerRef.current = setTimeout(() => {
             if (queryBufferRef.current && queryBufferRef.current.trim().length > 1) {
               askPochiBackend(queryBufferRef.current);
             }
-          }, 950);
+          }, 1100);
         }
       };
 
-      rec.onerror = (e) => {
-        if (e.error === "no-speech" || e.error === "network") return;
-        console.warn("Speech session event:", e.error);
+      rec.onerror = () => {
+        if (stateRef.current === "listening") setState("idle");
       };
 
       rec.onend = () => {
-        if (stateRef.current === "listening" && queryBufferRef.current && queryBufferRef.current.length > 1) {
-          askPochiBackend(queryBufferRef.current);
+        if (stateRef.current === "listening") {
+          if (queryBufferRef.current && queryBufferRef.current.trim().length > 1) {
+            askPochiBackend(queryBufferRef.current);
+          } else {
+            setState("idle");
+          }
         }
       };
 
       rec.start();
       recognitionRef.current = rec;
-    } catch (err) {
-      console.warn("Speech recognition error:", err);
+    } catch (_) {
+      setState("idle");
     }
-  }, [askPochiBackend]);
+  }, [askPochiBackend, stopMic]);
 
-  // Trigger Pochi Wake (1-Tap on Orb or Ctrl+Space)
-  const wakePochi = useCallback(
-    (immediateQuery = "") => {
-      if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
-      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-
-      setActive(true);
-      queryBufferRef.current = immediateQuery || "";
-
-      if (immediateQuery && immediateQuery.trim().length > 2) {
-        setStatusText(immediateQuery);
-        askPochiBackend(immediateQuery);
-      } else {
-        setState("listening");
-        setStatusText("Listening for Admin...");
-        startListeningSession();
+  const toggleOpen = useCallback(() => {
+    setActive((prev) => {
+      const next = !prev;
+      window.dispatchEvent(new CustomEvent("pochi-active", { detail: { active: next } }));
+      if (!next) {
+        stopMic();
+        window.speechSynthesis?.cancel();
+        setState("idle");
       }
-    },
-    [askPochiBackend, startListeningSession]
-  );
+      return next;
+    });
+  }, [stopMic]);
 
-  // Setup Keyboard Shortcuts (Ctrl+Space)
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.ctrlKey && e.code === "Space") {
         e.preventDefault();
-        wakePochi();
+        setActive(true);
+        window.dispatchEvent(new CustomEvent("pochi-active", { detail: { active: true } }));
+        startListeningSession();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch (e) {}
-      }
+      stopMic();
       window.speechSynthesis?.cancel();
     };
-  }, [wakePochi]);
+  }, [startListeningSession, stopMic]);
 
   const font = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'DM Sans', sans-serif";
 
@@ -463,120 +442,239 @@ export default function PochiVoiceAssistant({ onNavigate, activeView }) {
           50% { border-radius: 42% 58% 46% 54% / 56% 44% 56% 44%; transform: scale(1.06); }
           100% { border-radius: 58% 42% 54% 46% / 44% 56% 44% 56%; transform: scale(0.96); }
         }
-        @keyframes siriRotateCW {
-          0% { transform: rotate(0deg); }
-          100% { transform: rotate(360deg); }
-        }
-        @keyframes siriRotateCCW {
-          0% { transform: rotate(360deg); }
-          100% { transform: rotate(0deg); }
-        }
-        @keyframes siriCoreFlare {
-          0% { transform: scale(0.85); opacity: 0.8; }
-          50% { transform: scale(1.25); opacity: 1; }
-          100% { transform: scale(0.9); opacity: 0.85; }
-        }
-        @keyframes siriFloatingWave {
-          0%, 100% { transform: translateY(0); }
-          50% { transform: translateY(-4px); }
-        }
+        @keyframes siriRotateCW { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        @keyframes siriRotateCCW { 0% { transform: rotate(360deg); } 100% { transform: rotate(0deg); } }
+        @keyframes siriCoreFlare { 0% { transform: scale(0.85); opacity: 0.8; } 50% { transform: scale(1.25); opacity: 1; } 100% { transform: scale(0.9); opacity: 0.85; } }
+        @keyframes siriFloatingWave { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
       `}</style>
 
-      {/* ── 1-TAP OBSIDIAN SIRI ORB (Bottom-Right Shortcut) ── */}
+      {/* FLOATING ORB */}
       {!active && (
-        <Fade in={!active} timeout={400}>
+        <Fade in={!active} timeout={300}>
           <Box
-            onClick={() => wakePochi()}
+            onClick={toggleOpen}
+            title="Ask Pochi Admin Copilot (Ctrl+Space)"
             sx={{
               position: "fixed",
-              bottom: { xs: 20, sm: 28 },
-              right: { xs: 20, sm: 28 },
+              bottom: { xs: 18, sm: 26 },
+              right: { xs: 18, sm: 26 },
               zIndex: 999990,
               animation: "siriFloatingWave 3s ease-in-out infinite",
             }}
           >
-            <SiriSphere size={52} isSpeaking={false} isListening={false} />
+            <SiriSphere size={54} isSpeaking={false} isListening={false} />
           </Box>
         </Fade>
       )}
 
-      {/* ── ACTIVE FULL-SIZE APPLE SIRI MODAL HUD ── */}
-      <Fade in={active} timeout={300}>
+      {/* OMNISCIENT EXECUTIVE GLASS HUD */}
+      {active && (
         <Box
           sx={{
             position: "fixed",
-            bottom: { xs: 35, sm: 50 },
-            left: "50%",
-            transform: "translateX(-50%)",
+            bottom: { xs: 12, sm: 24 },
+            right: { xs: 12, sm: 24 },
+            left: { xs: 12, sm: "auto" },
+            width: { xs: "auto", sm: 440 },
+            maxHeight: "78vh",
             zIndex: 999999,
-            display: active ? "flex" : "none",
+            display: "flex",
             flexDirection: "column",
-            alignItems: "center",
-            pointerEvents: "none",
+            borderRadius: "22px",
+            background: "rgba(9, 12, 22, 0.94)",
+            backdropFilter: "blur(24px)",
+            WebkitBackdropFilter: "blur(24px)",
+            border: "1px solid rgba(255, 255, 255, 0.16)",
+            boxShadow: "0 24px 64px rgba(0,0,0,0.65), 0 0 36px rgba(0, 220, 255, 0.18)",
+            overflow: "hidden",
+            fontFamily: font,
           }}
         >
-          {/* Real-time Subtitle / Voice Caption (Sleek Apple Glass Badge) */}
-          {statusText && (
-            <Fade in timeout={200}>
-              <Box
-                sx={{
-                  mb: 2.5,
-                  px: 3,
-                  py: 1.2,
-                  borderRadius: "30px",
-                  background: "rgba(10, 15, 30, 0.85)",
-                  backdropFilter: "blur(28px)",
-                  WebkitBackdropFilter: "blur(28px)",
-                  border: "1px solid rgba(255, 255, 255, 0.18)",
-                  boxShadow: "0 16px 48px rgba(0, 0, 0, 0.5), 0 0 35px rgba(0, 240, 255, 0.25)",
-                  maxWidth: { xs: "90vw", sm: 540 },
-                  textAlign: "center",
-                }}
-              >
-                <Typography
-                  sx={{
-                    fontFamily: font,
-                    fontSize: 15,
-                    fontWeight: 600,
-                    color: "#f8fafc",
-                    letterSpacing: "-0.2px",
-                    lineHeight: 1.45,
-                  }}
-                >
-                  {statusText}
-                </Typography>
-              </Box>
-            </Fade>
-          )}
-
-          {/* ── ACTIVE SIRI OBSIDIAN SPHERE ── */}
+          {/* Header */}
           <Box
-            sx={{ pointerEvents: "auto" }}
-            onClick={() => {
-              if (state === "speaking") {
-                window.speechSynthesis?.cancel();
-                setActive(false);
-                window.dispatchEvent(new CustomEvent("pochi-active", { detail: { active: false } }));
-              } else if (state === "listening" && queryBufferRef.current) {
-                askPochiBackend(queryBufferRef.current);
-              }
+            sx={{
+              px: 2,
+              py: 1.4,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              borderBottom: "1px solid rgba(255,255,255,0.1)",
             }}
           >
-            <SiriSphere
-              size={96}
-              isSpeaking={state === "speaking"}
-              isListening={state === "listening"}
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1.2 }}>
+              <SiriSphere size={34} isSpeaking={state === "speaking"} isListening={state === "listening"} />
+              <Box>
+                <Typography sx={{ color: "#f8fafc", fontWeight: 800, fontSize: 14.5, lineHeight: 1.1 }}>
+                  Pochi · Admin AI Brain
+                </Typography>
+                <Typography sx={{ color: "#94a3b8", fontSize: 11.5 }}>
+                  {state === "listening"
+                    ? "Listening..."
+                    : state === "thinking"
+                    ? "Checking live admin data..."
+                    : state === "speaking"
+                    ? "Speaking..."
+                    : "Omniscient across all modules"}
+                </Typography>
+              </Box>
+            </Box>
+
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+              <IconButton
+                size="small"
+                onClick={() => {
+                  if (!voiceMuted) window.speechSynthesis?.cancel();
+                  setVoiceMuted((v) => !v);
+                }}
+                sx={{ color: voiceMuted ? "#f87171" : "#94a3b8" }}
+                title={voiceMuted ? "Unmute Voice" : "Mute Voice"}
+              >
+                {voiceMuted ? <VolumeOffIcon fontSize="small" /> : <VolumeUpIcon fontSize="small" />}
+              </IconButton>
+              <IconButton size="small" onClick={toggleOpen} sx={{ color: "#94a3b8" }}>
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </Box>
+          </Box>
+
+          {/* Quick Chips */}
+          <Box
+            sx={{
+              px: 1.5,
+              py: 1,
+              display: "flex",
+              gap: 0.7,
+              overflowX: "auto",
+              borderBottom: "1px solid rgba(255,255,255,0.06)",
+            }}
+          >
+            {QUICK_PROMPTS.map((qp) => (
+              <Chip
+                key={qp}
+                size="small"
+                label={qp}
+                onClick={() => askPochiBackend(qp)}
+                sx={{
+                  flexShrink: 0,
+                  bgcolor: "rgba(255,255,255,0.08)",
+                  color: "#e2e8f0",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  "&:hover": { bgcolor: "rgba(56, 189, 248, 0.25)" },
+                }}
+              />
+            ))}
+          </Box>
+
+          {/* Messages */}
+          <Box
+            sx={{
+              flex: 1,
+              overflowY: "auto",
+              px: 2,
+              py: 1.5,
+              display: "flex",
+              flexDirection: "column",
+              gap: 1.2,
+              minHeight: 180,
+              maxHeight: 340,
+            }}
+          >
+            {messages.map((m, idx) => (
+              <Box
+                key={idx}
+                sx={{
+                  alignSelf: m.role === "user" ? "flex-end" : "flex-start",
+                  maxWidth: "88%",
+                  px: 1.5,
+                  py: 1,
+                  borderRadius: m.role === "user" ? "14px 14px 4px 14px" : "14px 14px 14px 4px",
+                  bgcolor: m.role === "user" ? "#0ea5e9" : "rgba(255,255,255,0.09)",
+                  color: "#f8fafc",
+                  fontSize: 13,
+                  lineHeight: 1.5,
+                  wordBreak: "break-word",
+                }}
+              >
+                <div dangerouslySetInnerHTML={{ __html: formatSimpleMarkdown(m.text) }} />
+              </Box>
+            ))}
+            {state === "thinking" && (
+              <Box sx={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 1, color: "#94a3b8", fontSize: 12 }}>
+                <CircularProgress size={14} color="inherit" /> Fetching live platform state...
+              </Box>
+            )}
+            <div ref={messagesEndRef} />
+          </Box>
+
+          {/* Input Bar + Voice Mic */}
+          <Box
+            component="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (inputText.trim() && state !== "thinking") {
+                askPochiBackend(inputText);
+              }
+            }}
+            sx={{
+              p: 1.2,
+              display: "flex",
+              alignItems: "center",
+              gap: 0.8,
+              borderTop: "1px solid rgba(255,255,255,0.1)",
+              bgcolor: "rgba(0,0,0,0.3)",
+            }}
+          >
+            <IconButton
+              size="small"
+              onClick={() => (state === "listening" ? stopMic() || setState("idle") : startListeningSession())}
+              sx={{
+                bgcolor: state === "listening" ? "#ef4444" : "rgba(255,255,255,0.1)",
+                color: "#ffffff",
+                "&:hover": { bgcolor: state === "listening" ? "#dc2626" : "rgba(255,255,255,0.2)" },
+              }}
+              title={state === "listening" ? "Stop Voice" : "Speak Voice Command"}
+            >
+              {state === "listening" ? <MicOffIcon fontSize="small" /> : <MicIcon fontSize="small" />}
+            </IconButton>
+
+            <input
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              placeholder="Ask Pochi anything across Admin..."
+              style={{
+                flex: 1,
+                minWidth: 0,
+                background: "rgba(255,255,255,0.08)",
+                border: "1px solid rgba(255,255,255,0.12)",
+                borderRadius: "10px",
+                padding: "8px 12px",
+                color: "#ffffff",
+                fontSize: "13px",
+                outline: "none",
+              }}
             />
+
+            <IconButton
+              type="submit"
+              size="small"
+              disabled={!inputText.trim() || state === "thinking"}
+              sx={{
+                bgcolor: "#0ea5e9",
+                color: "#ffffff",
+                "&:hover": { bgcolor: "#0284c7" },
+                "&.Mui-disabled": { bgcolor: "rgba(255,255,255,0.08)", color: "#64748b" },
+              }}
+            >
+              <SendIcon fontSize="small" />
+            </IconButton>
           </Box>
         </Box>
-      </Fade>
+      )}
 
-      {/* ── INTERACTIVE 3D VIEWER MODAL ── */}
-      <Pochi3DViewerModal
-        open={show3dModal}
-        onClose={() => setShow3dModal(false)}
-        modelData={model3dData}
-      />
+      {/* INTERACTIVE 3D VIEWER MODAL */}
+      <Pochi3DViewerModal open={show3dModal} onClose={() => setShow3dModal(false)} modelData={model3dData} />
     </>
   );
 }
