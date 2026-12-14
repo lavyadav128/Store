@@ -41,6 +41,10 @@ const instagramAgentConfigSchema = new mongoose.Schema({
   dailyGenerationRetryAt: { type: Date, default: null },
   dailyGenerationLeaseToken: { type: String, default: "" },
   dailyGenerationLeaseUntil: { type: Date, default: null },
+  metaAccessToken: { type: String, default: "" },
+  metaTokenType: { type: String, default: "" },
+  metaTokenExpiresAt: { type: Date, default: null },
+  metaTokenUpdatedAt: { type: Date, default: null },
 }, { timestamps: true });
 
 export default mongoose.models.InstagramAgentConfig || mongoose.model("InstagramAgentConfig", instagramAgentConfigSchema);

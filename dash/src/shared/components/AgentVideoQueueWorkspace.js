@@ -41,6 +41,7 @@ import ScheduleIcon from "@mui/icons-material/Schedule";
 import SmartDisplayIcon from "@mui/icons-material/SmartDisplay";
 import CameraAltIcon from "@mui/icons-material/CameraAlt";
 import SyncIcon from "@mui/icons-material/Sync";
+import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import server from "../environment";
 
 const jsonHeaders = () => {
@@ -143,6 +144,9 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
 
   // ── YOUTUBE OAUTH ──
   const [syncingChannel, setSyncingChannel] = useState(false);
+  const [refreshingToken, setRefreshingToken] = useState(false);
+  const [tokenModalOpen, setTokenModalOpen] = useState(false);
+  const [pastedToken, setPastedToken] = useState("");
 
   const loadOverview = useCallback(
     async (forceRefresh = false) => {
@@ -183,6 +187,31 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       notify(err.message, "error");
     } finally {
       setSyncingChannel(false);
+    }
+  };
+
+  const handleRefreshInstagramToken = async (overrideToken = "") => {
+    setRefreshingToken(true);
+    try {
+      const res = await fetch(`${apiBase}/refresh-token`, {
+        method: "POST",
+        headers: jsonHeaders(),
+        body: JSON.stringify(overrideToken ? { accessToken: overrideToken.trim() } : {}),
+      });
+      const data = await safeParseJson(res);
+      if (!res.ok || !data.success) throw new Error(data.error || "Token refresh failed.");
+      if (data.overview) {
+        setConfig(data.overview.config || config);
+        if (data.overview.account) setAccount(data.overview.account);
+        setActivities(data.overview.activities || []);
+      }
+      setTokenModalOpen(false);
+      setPastedToken("");
+      notify(data.message || "Instagram token refreshed successfully!");
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setRefreshingToken(false);
     }
   };
 
@@ -611,16 +640,36 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
               </Button>
             )
           ) : (
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={syncingChannel ? <CircularProgress size={14} /> : <SyncIcon />}
-              disabled={syncingChannel}
-              onClick={handleSyncInstagram}
-              sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700 }}
-            >
-              Sync Followers
-            </Button>
+            <>
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={refreshingToken ? <CircularProgress size={14} color="inherit" /> : <VpnKeyIcon />}
+                disabled={refreshingToken}
+                onClick={() => handleRefreshInstagramToken("")}
+                sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700, bgcolor: "#09090b" }}
+              >
+                {refreshingToken ? "Refreshing..." : "Refresh Token"}
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => setTokenModalOpen(true)}
+                sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700, borderColor: "#d4d4d8", color: "#09090b" }}
+              >
+                Update Token
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={syncingChannel ? <CircularProgress size={14} /> : <SyncIcon />}
+                disabled={syncingChannel}
+                onClick={handleSyncInstagram}
+                sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700 }}
+              >
+                Sync Followers
+              </Button>
+            </>
           )}
           <IconButton onClick={() => loadOverview(true)} sx={{ border: "1px solid #e4e4e7", borderRadius: "10px" }} title="Refresh Live Stats">
             <RefreshIcon />
@@ -1506,6 +1555,38 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
             sx={{ textTransform: "none", fontWeight: 700, bgcolor: "#09090b" }}
           >
             {savingEdit ? "Saving..." : "Save Changes"}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* UPDATE META TOKEN DIALOG */}
+      <Dialog open={tokenModalOpen} onClose={() => setTokenModalOpen(false)} fullWidth maxWidth="sm">
+        <DialogTitle sx={{ fontWeight: 800 }}>Update / Exchange Instagram User Token</DialogTitle>
+        <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2, pt: "10px !important" }}>
+          <Typography sx={{ fontSize: "0.84rem", color: "#52525b" }}>
+            Paste a fresh Meta <strong>User Access Token</strong> (starts with <code>EAA...</code>) from Meta Graph API Explorer. It will automatically be exchanged into a 60-day Long-Lived User Token, saved to the database &amp; <code>.env</code>, and kept refreshed automatically.
+          </Typography>
+          <TextField
+            label="Meta User Access Token"
+            placeholder="EAA..."
+            value={pastedToken}
+            onChange={(e) => setPastedToken(e.target.value)}
+            multiline
+            rows={3}
+            fullWidth
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setTokenModalOpen(false)} sx={{ textTransform: "none" }}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            disabled={refreshingToken || !pastedToken.trim()}
+            onClick={() => handleRefreshInstagramToken(pastedToken)}
+            sx={{ textTransform: "none", fontWeight: 700, bgcolor: "#09090b" }}
+          >
+            {refreshingToken ? "Saving & Exchanging..." : "Exchange & Save Token"}
           </Button>
         </DialogActions>
       </Dialog>

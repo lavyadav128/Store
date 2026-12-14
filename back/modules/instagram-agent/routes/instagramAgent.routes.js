@@ -13,6 +13,7 @@ import {
   getInstagramConfig,
   getInstagramOverviewPayload,
   publishContent,
+  refreshAndSaveMetaToken,
   startInstagramAgent,
   stopInstagramAgent,
 } from "../services/instagramAgent.service.js";
@@ -100,6 +101,21 @@ router.post("/stop", async (_req, res) => {
     res.json({ success: true, overview: await getInstagramOverviewPayload() });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/refresh-token", async (req, res) => {
+  try {
+    const result = await refreshAndSaveMetaToken({
+      accessToken: req.body?.accessToken || "",
+    });
+    res.json({
+      success: true,
+      ...result,
+      overview: await getInstagramOverviewPayload(true),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 

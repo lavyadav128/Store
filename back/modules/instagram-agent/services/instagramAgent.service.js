@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import fetch from 'node-fetch';
 import InstagramAgentConfig from '../schema/InstagramAgentConfig.model.js';
 import InstagramContent from '../schema/InstagramContent.model.js';
@@ -37,7 +39,29 @@ export async function getInstagramConfig() {
     config.dailyPostTime = '12:00';
     await config.save();
   }
+  if (config.metaAccessToken && !process.env.META_ACCESS_TOKEN) {
+    process.env.META_ACCESS_TOKEN = cleanRawToken(config.metaAccessToken);
+  }
   return config;
+}
+
+export function cleanRawToken(tok = '') {
+  return String(tok || '')
+    .trim()
+    .replace(/^META_ACCESS_TOKEN\s*=\s*/i, '')
+    .replace(/^Bearer\s+/i, '')
+    .replace(/^["']|["']$/g, '')
+    .trim();
+}
+
+export function sanitizeInstagramConfig(configDoc) {
+  const obj = configDoc?.toObject ? configDoc.toObject() : { ...(configDoc || {}) };
+  const hasStoredToken = Boolean(obj.metaAccessToken || process.env.META_ACCESS_TOKEN);
+  delete obj.metaAccessToken;
+  return {
+    ...obj,
+    hasMetaToken: hasStoredToken,
+  };
 }
 
 export async function startInstagramAgent() {
@@ -59,25 +83,31 @@ export async function stopInstagramAgent() {
   return config;
 }
 
-export const accountConfigured = () => Boolean(process.env.META_ACCESS_TOKEN);
+export const accountConfigured = () => Boolean(cleanRawToken(process.env.META_ACCESS_TOKEN));
 
-async function graph(path, options = {}) {
-  if (!accountConfigured()) {
-    throw new Error('Instagram is not connected. Add META_ACCESS_TOKEN to the backend environment.');
+async function getActiveMetaToken() {
+  const envTok = cleanRawToken(process.env.META_ACCESS_TOKEN);
+  if (envTok) return envTok;
+  const cfg = await InstagramAgentConfig.findOne({ key: 'default' }).select('metaAccessToken').lean();
+  const dbTok = cleanRawToken(cfg?.metaAccessToken);
+  if (dbTok) {
+    process.env.META_ACCESS_TOKEN = dbTok;
+    return dbTok;
   }
+  return '';
+}
 
-  const accessToken = String(process.env.META_ACCESS_TOKEN || '')
-    .trim()
-    .replace(/^META_ACCESS_TOKEN\s*=\s*/i, '')
-    .replace(/^Bearer\s+/i, '')
-    .replace(/^["']|["']$/g, '')
-    .trim();
+async function graph(pathUrl, options = {}) {
+  const accessToken = await getActiveMetaToken();
+  if (!accessToken) {
+    throw new Error('Instagram is not connected. Add META_ACCESS_TOKEN to the backend environment or Refresh Token.');
+  }
 
   if (!accessToken.startsWith('EAA') && !accessToken.startsWith('IGQ') && !accessToken.startsWith('EA')) {
     throw new Error('META_ACCESS_TOKEN is malformed. Paste only the raw Meta token.');
   }
 
-  const separator = path.includes('?') ? '&' : '?';
+  const separator = pathUrl.includes('?') ? '&' : '?';
   const controller = new AbortController();
   const configuredTimeout = Number(process.env.META_GRAPH_TIMEOUT_MS);
   const timeoutMs =
@@ -88,7 +118,7 @@ async function graph(path, options = {}) {
 
   try {
     const response = await fetch(
-      `${getGraphBase()}${path}${separator}access_token=${encodeURIComponent(accessToken)}`,
+      `${getGraphBase()}${pathUrl}${separator}access_token=${encodeURIComponent(accessToken)}`,
       { ...options, signal: controller.signal }
     );
     const data = await response.json();
@@ -121,43 +151,124 @@ export async function logInstagramActivity(type, message, metadata = {}) {
   }
 }
 
-export async function exchangeLongLivedToken() {
-  const accessToken = String(process.env.META_ACCESS_TOKEN || '').trim();
+function updateBackEnvMetaToken(newToken, appId) {
+  try {
+    const envPath = path.resolve(process.cwd(), '.env');
+    if (!fs.existsSync(envPath)) return;
+    let text = fs.readFileSync(envPath, 'utf8');
+    if (/^META_ACCESS_TOKEN=/m.test(text)) {
+      text = text.replace(/^META_ACCESS_TOKEN=.*$/m, `META_ACCESS_TOKEN=${newToken}`);
+    } else {
+      text += `\nMETA_ACCESS_TOKEN=${newToken}\n`;
+    }
+    if (appId) {
+      if (/^META_APP_ID=/m.test(text)) {
+        text = text.replace(/^META_APP_ID=.*$/m, `META_APP_ID=${appId}`);
+      } else {
+        text += `\nMETA_APP_ID=${appId}\n`;
+      }
+    }
+    fs.writeFileSync(envPath, text, 'utf8');
+  } catch (_) {}
+}
+
+/**
+ * One-click & automatic Meta Token refresher:
+ * Exchanges or refreshes the active token into a 60-day Long-Lived USER Token,
+ * saves it immediately into MongoDB + process.env + .env, and clears snapshot caches.
+ */
+export async function refreshAndSaveMetaToken({ accessToken: overrideToken = '' } = {}) {
+  const baseToken = cleanRawToken(overrideToken) || (await getActiveMetaToken());
   const appSecret = String(process.env.META_APP_SECRET || '').trim();
 
-  if (!accessToken || !appSecret) {
-    throw new Error('META_ACCESS_TOKEN and META_APP_SECRET are required in .env to exchange token.');
+  if (!baseToken) {
+    throw new Error('No Meta Access Token found. Paste a Meta User Token once to activate.');
   }
 
   const debugRes = await fetch(
-    `${getGraphBase()}/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${encodeURIComponent(accessToken)}`
+    `${getGraphBase()}/debug_token?input_token=${encodeURIComponent(baseToken)}&access_token=${encodeURIComponent(baseToken)}`
   );
   const debugData = await debugRes.json();
-  const appId = debugData?.data?.app_id || process.env.META_APP_ID;
-  if (!appId) {
-    throw new Error('Unable to resolve Meta App ID from token.');
+  if (!debugRes.ok || debugData?.data?.is_valid === false) {
+    const reason = debugData?.data?.error?.message || debugData?.error?.message || 'Token is invalid or expired.';
+    throw new Error(`${reason} Generate a fresh User Access Token in Meta Graph Explorer and paste it here.`);
   }
 
-  const exchangeUrl = `${getGraphBase()}/oauth/access_token?grant_type=fb_exchange_token&client_id=${encodeURIComponent(
-    appId
-  )}&client_secret=${encodeURIComponent(appSecret)}&fb_exchange_token=${encodeURIComponent(accessToken)}`;
+  const appId = debugData?.data?.app_id || process.env.META_APP_ID || '1793875795127300';
+  let finalToken = baseToken;
+  let expiresInSeconds = null;
 
-  const response = await fetch(exchangeUrl);
-  const data = await response.json();
-  if (!response.ok || !data.access_token) {
-    throw new Error(data?.error?.message || 'Failed to exchange for long-lived Meta token.');
+  if (appSecret) {
+    const exchangeUrl = `${getGraphBase()}/oauth/access_token?grant_type=fb_exchange_token&client_id=${encodeURIComponent(
+      appId
+    )}&client_secret=${encodeURIComponent(appSecret)}&fb_exchange_token=${encodeURIComponent(baseToken)}`;
+    const exRes = await fetch(exchangeUrl);
+    const exData = await exRes.json();
+    if (exRes.ok && exData?.access_token) {
+      finalToken = exData.access_token;
+      expiresInSeconds = exData.expires_in ? Number(exData.expires_in) : null;
+    } else if (!overrideToken) {
+      // Keep active token if Meta didn't issue a replacement while existing token is still valid
+      finalToken = baseToken;
+    } else {
+      throw new Error(exData?.error?.message || 'Failed to exchange token with Meta.');
+    }
   }
 
-  const expiresInSeconds = data.expires_in || 5184000;
-  const expiresInDays = Math.round(expiresInSeconds / 86400);
-  await logInstagramActivity('token_exchanged', `Generated 60-day Meta token (~${expiresInDays} days).`);
+  const finalDebugRes = await fetch(
+    `${getGraphBase()}/debug_token?input_token=${encodeURIComponent(finalToken)}&access_token=${encodeURIComponent(finalToken)}`
+  );
+  const finalDebug = await finalDebugRes.json();
+  const tokenMeta = finalDebug?.data || {};
+  const tokenType = tokenMeta.type || 'USER';
+  const unixExp = Number(tokenMeta.expires_at || 0);
+  const expiresAt = unixExp > 0
+    ? new Date(unixExp * 1000)
+    : expiresInSeconds
+    ? new Date(Date.now() + expiresInSeconds * 1000)
+    : null;
+  const neverExpires = unixExp === 0 && !expiresInSeconds;
+  const expiresInDays = expiresAt
+    ? Math.max(0, Math.round((expiresAt.getTime() - Date.now()) / 86400000))
+    : neverExpires
+    ? null
+    : 60;
+
+  process.env.META_ACCESS_TOKEN = finalToken;
+  if (appId) process.env.META_APP_ID = String(appId);
+  updateBackEnvMetaToken(finalToken, appId);
+
+  const config = await getInstagramConfig();
+  config.metaAccessToken = finalToken;
+  config.metaTokenType = tokenType;
+  config.metaTokenExpiresAt = expiresAt;
+  config.metaTokenUpdatedAt = new Date();
+  config.lastError = '';
+  await config.save();
+
+  accountSnapshotCacheTime = 0;
+
+  const summaryMsg = neverExpires
+    ? `Meta ${tokenType} token verified & saved (non-expiring).`
+    : `Refreshed Meta ${tokenType} token (~${expiresInDays} days remaining).`;
+
+  await logInstagramActivity('token_refreshed', summaryMsg, {
+    tokenType,
+    neverExpires,
+    expiresInDays,
+  });
 
   return {
-    longLivedToken: data.access_token,
-    tokenType: data.token_type || 'bearer',
-    expiresInSeconds,
+    tokenType,
+    neverExpires,
     expiresInDays,
+    expiresAt,
+    message: summaryMsg,
   };
+}
+
+export async function exchangeLongLivedToken() {
+  return refreshAndSaveMetaToken();
 }
 
 let accountSnapshotCache = null;
@@ -485,7 +596,7 @@ export async function getInstagramOverviewPayload(forceRefresh = false) {
   ]);
 
   return {
-    config,
+    config: sanitizeInstagramConfig(config),
     account,
     queue,
     published: recentPublished,

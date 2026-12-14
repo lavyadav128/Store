@@ -7,6 +7,7 @@ import {
   getInstagramConfig,
   logInstagramActivity,
   publishContent,
+  refreshAndSaveMetaToken,
 } from "./instagramAgent.service.js";
 import { getNextQueuedItem } from "../../../shared/services/queueManager.service.js";
 
@@ -118,11 +119,27 @@ export async function processDailyInstagramQueue() {
   }
 }
 
+export async function checkAndAutoRefreshInstagramToken() {
+  try {
+    if (!accountConfigured()) return;
+    const config = await getInstagramConfig();
+    if (!config.metaTokenExpiresAt) return;
+    const msRemaining = new Date(config.metaTokenExpiresAt).getTime() - Date.now();
+    const tenDaysMs = 10 * 24 * 60 * 60 * 1000;
+    if (msRemaining <= tenDaysMs) {
+      await refreshAndSaveMetaToken();
+    }
+  } catch (err) {
+    console.warn("[Instagram Auto Token Refresh notice]:", err.message);
+  }
+}
+
 export function startInstagramAgentScheduler() {
   if (scheduled) return;
   scheduled = true;
 
   setTimeout(() => {
+    checkAndAutoRefreshInstagramToken().catch(() => {});
     processDailyInstagramQueue().catch((err) =>
       console.error("[Instagram Queue Startup Error]:", err.message)
     );
@@ -132,5 +149,10 @@ export function startInstagramAgentScheduler() {
     processDailyInstagramQueue().catch((err) =>
       console.error("[Instagram Queue Cron Error]:", err.message)
     );
+  });
+
+  // Check every 12 hours whether the Meta token is nearing expiry and extend automatically
+  cron.schedule("0 */12 * * *", () => {
+    checkAndAutoRefreshInstagramToken().catch(() => {});
   });
 }
