@@ -18,8 +18,10 @@ import {
   stopInstagramAgent,
 } from "../services/instagramAgent.service.js";
 import {
+  getBackgroundMergeJob,
   parseTagsAndHashtags,
   safeUnlinkFiles,
+  startBackgroundMergeJob,
 } from "../../../shared/services/clipSequenceMerger.service.js";
 import {
   getQueuedItems,
@@ -137,7 +139,7 @@ router.post("/upload-merged", videoUpload.array("clips", 20), async (req, res) =
     if (!filePaths.length && !req.body.videoUrl) {
       return res.status(400).json({ error: "Please select video clips to merge in sequence." });
     }
-    const result = await createOrPublishInstagramUpload({
+    const payload = {
       filePaths,
       videoUrl: req.body.videoUrl || "",
       title: req.body.title || "Merged Reel",
@@ -147,7 +149,22 @@ router.post("/upload-merged", videoUpload.array("clips", 20), async (req, res) =
       uploadType: "merged_story",
       mode: req.body.mode === "publish_now" ? "publish_now" : "queue",
       queuePosition: req.body.queuePosition ? Number(req.body.queuePosition) : null,
-    });
+    };
+
+    if (req.body.asyncMerge === "1" || req.query.async === "1") {
+      const job = startBackgroundMergeJob(async () => {
+        try {
+          const result = await createOrPublishInstagramUpload(payload);
+          return { ...result, queue: await getQueuedItems(InstagramContent) };
+        } catch (err) {
+          safeUnlinkFiles(filePaths);
+          throw err;
+        }
+      });
+      return res.status(202).json({ success: true, async: true, jobId: job.jobId });
+    }
+
+    const result = await createOrPublishInstagramUpload(payload);
     res.json({
       success: true,
       ...result,
@@ -157,6 +174,20 @@ router.post("/upload-merged", videoUpload.array("clips", 20), async (req, res) =
     safeUnlinkFiles(filePaths);
     res.status(400).json({ error: err.message });
   }
+});
+
+router.get("/merge-jobs/:jobId", (req, res) => {
+  const job = getBackgroundMergeJob(req.params.jobId);
+  if (!job) {
+    return res.status(404).json({ error: "Merge job not found or expired." });
+  }
+  if (job.status === "completed") {
+    return res.json({ success: true, status: "completed", ...(job.result || {}) });
+  }
+  if (job.status === "failed") {
+    return res.json({ success: false, status: "failed", error: job.error || "Merge failed." });
+  }
+  return res.json({ success: true, status: "processing", jobId: job.jobId });
 });
 
 /**

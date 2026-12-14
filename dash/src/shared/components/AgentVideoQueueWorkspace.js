@@ -267,6 +267,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       }
       fd.append("tags", mergedTags.trim());
       fd.append("mode", mode);
+      fd.append("asyncMerge", "1");
       if (mode === "queue" && mergedQueuePos) {
         fd.append("queuePosition", String(mergedQueuePos));
       }
@@ -276,8 +277,46 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         headers: authOnlyHeaders(),
         body: fd,
       });
-      const data = await safeParseJson(res);
+      let data = await safeParseJson(res);
       if (!res.ok || !data.success) throw new Error(data.error || "Merged upload failed.");
+
+      if (data.async && data.jobId) {
+        const deadline = Date.now() + 10 * 60 * 1000;
+        let transientErrors = 0;
+        let completed = false;
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 2000));
+          try {
+            const pollRes = await fetch(`${apiBase}/merge-jobs/${data.jobId}`, {
+              headers: jsonHeaders(),
+            });
+            const pollData = await safeParseJson(pollRes);
+            transientErrors = 0;
+            if (pollRes.status === 404) {
+              throw new Error(pollData.error || "Merge job expired before completion.");
+            }
+            if (pollData.status === "completed") {
+              data = pollData;
+              completed = true;
+              break;
+            }
+            if (pollData.status === "failed" || !pollRes.ok) {
+              throw new Error(pollData.error || "Video merge failed on server.");
+            }
+          } catch (pollErr) {
+            if (pollErr.message && !/failed to fetch|network|http 50[234]/i.test(pollErr.message)) {
+              throw pollErr;
+            }
+            transientErrors += 1;
+            if (transientErrors >= 5) {
+              throw new Error(pollErr.message || "Lost connection while checking merge progress.");
+            }
+          }
+        }
+        if (!completed) {
+          throw new Error("Video merge is taking longer than expected. Refresh in a minute to check your queue.");
+        }
+      }
 
       setMergedClips([]);
       setMergedTitle("");
