@@ -72,12 +72,10 @@ import NoteBatch from './modules/notes/schema/Notebatch.model.js';
 import { User } from './modules/auth/schema/user.model.js';
 import recoveryOfferRoutes from './modules/revenue-recovery/routes/recoveryOffer.routes.js';
 import recoveryClientRoutes from './modules/revenue-recovery/routes/recoveryClient.routes.js';
-import instagramAgentRoutes, { instagramWebhookRouter } from './modules/instagram-agent/routes/instagramAgent.routes.js';
+import instagramAgentRoutes from './modules/instagram-agent/routes/instagramAgent.routes.js';
 import { startInstagramAgentScheduler } from './modules/instagram-agent/services/instagramScheduler.service.js';
 import youtubeAgentRoutes, { youtubeOAuthCallbackRouter } from './modules/youtube-agent/routes/youtubeAgent.routes.js';
 import { startYouTubeAgentScheduler } from './modules/youtube-agent/services/youtubeScheduler.service.js';
-import claudeRoutes from './shared/routes/claude.routes.js';
-import dualPublishRoutes from './shared/routes/dualPublish.routes.js';
 import clientAgentRoutes, { clientAgentPublicRouter } from './modules/client-agent/routes/clientAgent.routes.js';
 import { startClientAgentScheduler } from './modules/client-agent/services/clientAgentScheduler.service.js';
 import pochiRoutes from './modules/pochi/routes/pochi.routes.js';
@@ -195,8 +193,6 @@ app.use('/api', (_req, res, next) => {
 });
 
 app.use('/api/agent/revenue-recovery', revenueRecoveryWebhook);
-app.use('/api/instagram-agent', instagramWebhookRouter);
-
 
 // ── JSON BODY PARSER ──
 // Without this, req.body would be undefined for JSON requests
@@ -220,8 +216,6 @@ app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 // ═════════════════════════════════════════════════════════════
 
 // Specific module routes
-app.use('/api/admin/claude', claudeRoutes);
-app.use('/api/dual-publish', dualPublishRoutes);
 app.use('/api/youtube-agent', youtubeOAuthCallbackRouter);
 app.use('/api/youtube-agent', youtubeAgentRoutes);
 app.use('/api/instagram-agent', instagramAgentRoutes);

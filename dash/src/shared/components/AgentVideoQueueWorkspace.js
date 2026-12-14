@@ -1,0 +1,1361 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControl,
+  IconButton,
+  InputLabel,
+  Link,
+  MenuItem,
+  Paper,
+  Select,
+  Snackbar,
+  TextField,
+  Typography,
+} from "@mui/material";
+import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
+import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import CloudUploadIcon from "@mui/icons-material/CloudUpload";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import EditIcon from "@mui/icons-material/Edit";
+import LinkIcon from "@mui/icons-material/Link";
+import LinkOffIcon from "@mui/icons-material/LinkOff";
+import MergeTypeIcon from "@mui/icons-material/MergeType";
+import MovieCreationIcon from "@mui/icons-material/MovieCreation";
+import PauseIcon from "@mui/icons-material/Pause";
+import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import PublishIcon from "@mui/icons-material/Publish";
+import QueueIcon from "@mui/icons-material/Queue";
+import RefreshIcon from "@mui/icons-material/Refresh";
+import ScheduleIcon from "@mui/icons-material/Schedule";
+import SmartDisplayIcon from "@mui/icons-material/SmartDisplay";
+import CameraAltIcon from "@mui/icons-material/CameraAlt";
+import SyncIcon from "@mui/icons-material/Sync";
+import server from "../environment";
+
+const jsonHeaders = () => {
+  const token = localStorage.getItem("token");
+  return {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+};
+
+const authOnlyHeaders = () => {
+  const token = localStorage.getItem("token");
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
+const cardStyle = {
+  borderRadius: "16px",
+  border: "1px solid #e4e4e7",
+  boxShadow: "0 1px 4px rgba(0,0,0,0.03)",
+  p: { xs: 2, sm: 3 },
+  bgcolor: "#ffffff",
+  color: "#09090b",
+};
+
+const headingStyle = {
+  fontFamily: "'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+  fontWeight: 800,
+  color: "#09090b",
+  letterSpacing: "-0.4px",
+};
+
+export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
+  const isYT = platform === "youtube";
+  const apiBase = isYT ? `${server}/api/youtube-agent` : `${server}/api/instagram-agent`;
+
+  const [loading, setLoading] = useState(true);
+  const [config, setConfig] = useState({ running: false, dailyPostTime: "12:00", defaultPrivacyStatus: "public" });
+  const [account, setAccount] = useState({});
+  const [queue, setQueue] = useState([]);
+  const [published, setPublished] = useState([]);
+  const [activities, setActivities] = useState([]);
+  const [snack, setSnack] = useState({ open: false, text: "", severity: "success" });
+  const notify = (text, severity = "success") => setSnack({ open: true, text, severity });
+
+  // Active upload workspace section: "merged" | "single"
+  const [uploadSection, setUploadSection] = useState("merged");
+
+  // ── SECTION 1: MULTI-CLIP SEQUENCE MERGER ──
+  const mergedInputRef = useRef(null);
+  const [mergedClips, setMergedClips] = useState([]); // { id, file, name, size }
+  const [mergedTitle, setMergedTitle] = useState("");
+  const [mergedCaption, setMergedCaption] = useState("");
+  const [mergedTags, setMergedTags] = useState("");
+  const [mergedFormat, setMergedFormat] = useState("short"); // YT: "short" | "long"
+  const [mergedPrivacy, setMergedPrivacy] = useState("public");
+  const [mergedPostType, setMergedPostType] = useState("reel"); // IG: "reel" | "story"
+  const [mergedQueuePos, setMergedQueuePos] = useState("");
+  const [submittingMerged, setSubmittingMerged] = useState(false);
+
+  // ── SECTION 2: SINGLE CLIP / BATCH QUEUE UPLOADER ──
+  const singleInputRef = useRef(null);
+  const [singleClips, setSingleClips] = useState([]); // { id, file, title, size }
+  const [singleVideoUrl, setSingleVideoUrl] = useState("");
+  const [singleTitle, setSingleTitle] = useState("");
+  const [singleCaption, setSingleCaption] = useState("");
+  const [singleTags, setSingleTags] = useState("");
+  const [singleFormat, setSingleFormat] = useState("short");
+  const [singlePrivacy, setSinglePrivacy] = useState("public");
+  const [singlePostType, setSinglePostType] = useState("reel");
+  const [singleQueuePos, setSingleQueuePos] = useState("");
+  const [submittingSingle, setSubmittingSingle] = useState(false);
+
+  // ── QUEUE / SCHEDULE CONTROLS ──
+  const [togglingAuto, setTogglingAuto] = useState(false);
+  const [savingTime, setSavingTime] = useState(false);
+  const [busyId, setBusyId] = useState("");
+  const [positionInputs, setPositionInputs] = useState({});
+  const [editItem, setEditItem] = useState(null);
+  const [editForm, setEditForm] = useState({ title: "", caption: "", tags: "", queuePosition: 1 });
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // ── YOUTUBE OAUTH ──
+  const [syncingChannel, setSyncingChannel] = useState(false);
+
+  const loadOverview = useCallback(async () => {
+    try {
+      const res = await fetch(`${apiBase}/overview`, { headers: jsonHeaders() });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to load agent overview.");
+      setConfig(data.config || { running: false, dailyPostTime: "12:00", defaultPrivacyStatus: "public" });
+      if (data.account) setAccount(data.account);
+      setQueue(data.queue || []);
+      setPublished(data.published || []);
+      setActivities(data.activities || []);
+
+      const nextInputs = {};
+      (data.queue || []).forEach((item) => {
+        nextInputs[item._id] = String(item.queuePosition || "");
+      });
+      setPositionInputs(nextInputs);
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [apiBase]);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
+
+  // Helper to move item in a local clip list
+  const moveLocalClip = (setter, idx, delta) => {
+    setter((prev) => {
+      const target = idx + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  };
+
+  // ── MERGED CLIPS HANDLERS ──
+  const handleSelectMergedClips = (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    setMergedClips((prev) => [
+      ...prev,
+      ...files.map((file, i) => ({
+        id: `${Date.now()}_${prev.length + i}_${file.name}`,
+        file,
+        name: file.name,
+        size: file.size,
+      })),
+    ]);
+    if (mergedInputRef.current) mergedInputRef.current.value = "";
+  };
+
+  const handleSubmitMerged = async (mode) => {
+    if (!mergedClips.length) {
+      notify("Select 2 or more clips (in sequence) to merge.", "error");
+      return;
+    }
+    setSubmittingMerged(true);
+    try {
+      const fd = new FormData();
+      mergedClips.forEach((c) => fd.append("clips", c.file));
+      fd.append("title", mergedTitle.trim() || "Merged Story Video");
+      if (isYT) {
+        fd.append("description", mergedCaption.trim());
+        fd.append("format", mergedFormat);
+        fd.append("privacyStatus", mergedPrivacy);
+      } else {
+        fd.append("caption", mergedCaption.trim());
+        fd.append("postType", mergedPostType);
+      }
+      fd.append("tags", mergedTags.trim());
+      fd.append("mode", mode);
+      if (mode === "queue" && mergedQueuePos) {
+        fd.append("queuePosition", String(mergedQueuePos));
+      }
+
+      const res = await fetch(`${apiBase}/upload-merged`, {
+        method: "POST",
+        headers: authOnlyHeaders(),
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Merged upload failed.");
+
+      setMergedClips([]);
+      setMergedTitle("");
+      setMergedCaption("");
+      setMergedTags("");
+      setMergedQueuePos("");
+      notify(
+        mode === "publish_now"
+          ? `Merged ${mergedClips.length} clips and published live!`
+          : `Merged ${mergedClips.length} clips and added to Queue #${data.content?.queuePosition || ""}!`
+      );
+      await loadOverview();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setSubmittingMerged(false);
+    }
+  };
+
+  // ── SINGLE / BATCH CLIPS HANDLERS ──
+  const handleSelectSingleClips = (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    setSingleClips((prev) => [
+      ...prev,
+      ...files.map((file, i) => ({
+        id: `${Date.now()}_${prev.length + i}_${file.name}`,
+        file,
+        name: file.name,
+        title: file.name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 95),
+        size: file.size,
+      })),
+    ]);
+    if (files.length === 1 && !singleTitle.trim()) {
+      setSingleTitle(files[0].name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 95));
+    }
+    if (singleInputRef.current) singleInputRef.current.value = "";
+  };
+
+  const handleSubmitSingle = async (mode) => {
+    if (!singleClips.length && !singleVideoUrl.trim()) {
+      notify("Select a video clip or paste a video URL first.", "error");
+      return;
+    }
+    if (mode === "publish_now" && singleClips.length > 1) {
+      notify("Multiple clips selected. Click 'Queue All Clips (#1..#N)' to schedule them 1 per day, or leave 1 clip to Publish Now.", "error");
+      return;
+    }
+
+    setSubmittingSingle(true);
+    try {
+      const fd = new FormData();
+      singleClips.forEach((c) => fd.append("clips", c.file));
+      if (singleVideoUrl.trim() && !singleClips.length) {
+        fd.append("videoUrl", singleVideoUrl.trim());
+      }
+      fd.append("title", singleTitle.trim() || singleClips[0]?.title || "Single Video");
+      if (singleClips.length > 1) {
+        fd.append("clipTitlesJson", JSON.stringify(singleClips.map((c) => c.title)));
+      }
+      if (isYT) {
+        fd.append("description", singleCaption.trim());
+        fd.append("format", singleFormat);
+        fd.append("privacyStatus", singlePrivacy);
+      } else {
+        fd.append("caption", singleCaption.trim());
+        fd.append("postType", singlePostType);
+      }
+      fd.append("tags", singleTags.trim());
+      fd.append("mode", mode);
+      if (mode === "queue" && singleQueuePos) {
+        fd.append("queuePosition", String(singleQueuePos));
+      }
+
+      const res = await fetch(`${apiBase}/upload-single`, {
+        method: "POST",
+        headers: authOnlyHeaders(),
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Single upload failed.");
+
+      setSingleClips([]);
+      setSingleVideoUrl("");
+      setSingleTitle("");
+      setSingleCaption("");
+      setSingleTags("");
+      setSingleQueuePos("");
+      notify(
+        mode === "publish_now"
+          ? "Published single clip live!"
+          : Array.isArray(data.items)
+          ? `Added ${data.items.length} clips in sequence to your daily queue!`
+          : `Added clip to Queue #${data.content?.queuePosition || ""}!`
+      );
+      await loadOverview();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setSubmittingSingle(false);
+    }
+  };
+
+  // ── AUTO-POSTER SCHEDULER CONTROLS ──
+  const handleToggleAuto = async () => {
+    setTogglingAuto(true);
+    try {
+      const res = await fetch(`${apiBase}/${config.running ? "stop" : "start"}`, {
+        method: "POST",
+        headers: jsonHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to toggle scheduler.");
+      notify(config.running ? "Daily auto-poster paused." : "Daily auto-poster started! Posts 1 queued item per day in order (#1 -> #2 -> #3...).");
+      await loadOverview();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setTogglingAuto(false);
+    }
+  };
+
+  const handleSaveDailyTime = async (newTime) => {
+    setSavingTime(true);
+    try {
+      const res = await fetch(`${apiBase}/config`, {
+        method: "PUT",
+        headers: jsonHeaders(),
+        body: JSON.stringify({ dailyPostTime: newTime }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to save schedule time.");
+      setConfig((p) => ({ ...p, dailyPostTime: newTime }));
+      notify(`Daily auto-post time set to ${newTime} IST.`);
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setSavingTime(false);
+    }
+  };
+
+  // ── QUEUE ITEM ACTIONS ──
+  const handleMoveQueued = async (id, targetPosition) => {
+    setBusyId(id);
+    try {
+      const res = await fetch(`${apiBase}/queue/reorder`, {
+        method: "POST",
+        headers: jsonHeaders(),
+        body: JSON.stringify({ id, targetPosition: Number(targetPosition) }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Reorder failed.");
+      await loadOverview();
+      notify(`Moved to Queue #${targetPosition}.`);
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const handlePublishQueuedNow = async (id) => {
+    setBusyId(id);
+    try {
+      const res = await fetch(`${apiBase}/content/${id}/publish`, {
+        method: "POST",
+        headers: jsonHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Publish failed.");
+      notify("Published queued video immediately!");
+      await loadOverview();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const handleDeleteContent = async (id) => {
+    setBusyId(id);
+    try {
+      const res = await fetch(`${apiBase}/content/${id}`, {
+        method: "DELETE",
+        headers: jsonHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Delete failed.");
+      notify("Deleted item and compacted queue positions.");
+      await loadOverview();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const openEditDialog = (item) => {
+    setEditItem(item);
+    setEditForm({
+      title: isYT ? item.title : item.topic,
+      caption: isYT ? item.description || "" : item.caption || "",
+      tags: isYT ? (item.tags || []).join(", ") : (item.hashtags || []).join(", "),
+      queuePosition: item.queuePosition || 1,
+    });
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editItem) return;
+    setSavingEdit(true);
+    try {
+      const payload = {
+        title: editForm.title,
+        tags: editForm.tags,
+        queuePosition: Number(editForm.queuePosition) || 1,
+        ...(isYT ? { description: editForm.caption } : { caption: editForm.caption }),
+      };
+      const res = await fetch(`${apiBase}/queue/${editItem._id}`, {
+        method: "PATCH",
+        headers: jsonHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Failed to update.");
+      setEditItem(null);
+      notify("Updated queued video.");
+      await loadOverview();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  // ── YOUTUBE OAUTH HANDLERS ──
+  const handleConnectYouTube = async () => {
+    try {
+      const res = await fetch(`${apiBase}/oauth/url`, { headers: jsonHeaders() });
+      const data = await res.json();
+      if (!res.ok || !data.url) throw new Error(data.error || "Failed to start OAuth.");
+      window.location.href = data.url;
+    } catch (err) {
+      notify(err.message, "error");
+    }
+  };
+
+  const handleSyncYouTube = async () => {
+    setSyncingChannel(true);
+    try {
+      const res = await fetch(`${apiBase}/sync-channel`, { method: "POST", headers: jsonHeaders() });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Sync failed.");
+      notify("YouTube channel synced.");
+      await loadOverview();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setSyncingChannel(false);
+    }
+  };
+
+  const handleDisconnectYouTube = async () => {
+    try {
+      await fetch(`${apiBase}/oauth/disconnect`, { method: "POST", headers: jsonHeaders() });
+      notify("YouTube OAuth disconnected.");
+      await loadOverview();
+    } catch (err) {
+      notify(err.message, "error");
+    }
+  };
+
+  if (loading) {
+    return (
+      <Box sx={{ display: "flex", justifyContent: "center", py: 10 }}>
+        <CircularProgress />
+      </Box>
+    );
+  }
+
+  const isConnected = isYT ? Boolean(config.youtubeConnected) : Boolean(account.connected);
+  const accountLabel = isYT
+    ? config.channelProfile?.handle || config.channelProfile?.title || "Connected"
+    : account.username
+    ? `@${account.username}`
+    : "Connected";
+
+  return (
+    <Box sx={{ p: { xs: 1.5, sm: 3, md: 4 }, maxWidth: 1240, mx: "auto", fontFamily: "'DM Sans', sans-serif" }}>
+      {/* HEADER */}
+      <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 2, mb: 3 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+          <Box sx={{ width: 44, height: 44, borderRadius: "12px", bgcolor: "#09090b", color: "#ffffff", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            {isYT ? <SmartDisplayIcon /> : <CameraAltIcon />}
+          </Box>
+          <Box>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+              <Typography sx={{ ...headingStyle, fontSize: { xs: "1.3rem", sm: "1.6rem" } }}>
+                {isYT ? "YouTube Video Uploader & Daily Queue" : "Instagram Reels & Story Queue"}
+              </Typography>
+              <Chip
+                size="small"
+                label={isConnected ? `Connected: ${accountLabel}` : isYT ? "YouTube Not Connected" : "Instagram Not Configured"}
+                sx={{
+                  fontWeight: 700,
+                  fontSize: "0.73rem",
+                  bgcolor: isConnected ? "#dcfce7" : "#f4f4f5",
+                  color: isConnected ? "#166534" : "#52525b",
+                }}
+              />
+            </Box>
+            <Typography sx={{ fontSize: "0.86rem", color: "#71717a" }}>
+              Merge multiple clips in exact sequence, upload single clips, and auto-post queued items 1-by-1 every day.
+            </Typography>
+          </Box>
+        </Box>
+
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+          {isYT &&
+            (isConnected ? (
+              <>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={syncingChannel ? <CircularProgress size={14} /> : <SyncIcon />}
+                  disabled={syncingChannel}
+                  onClick={handleSyncYouTube}
+                  sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700 }}
+                >
+                  Sync Channel
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  startIcon={<LinkOffIcon />}
+                  onClick={handleDisconnectYouTube}
+                  sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700 }}
+                >
+                  Disconnect
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="contained"
+                startIcon={<LinkIcon />}
+                onClick={handleConnectYouTube}
+                sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700, bgcolor: "#09090b" }}
+              >
+                Connect YouTube OAuth
+              </Button>
+            ))}
+          <IconButton onClick={loadOverview} sx={{ border: "1px solid #e4e4e7", borderRadius: "10px" }}>
+            <RefreshIcon />
+          </IconButton>
+        </Box>
+      </Box>
+
+      {/* DAILY AUTO-POSTER CONTROL BAR */}
+      <Paper
+        sx={{
+          ...cardStyle,
+          mb: 3,
+          bgcolor: config.running ? "#09090b" : "#fafafa",
+          color: config.running ? "#ffffff" : "#09090b",
+          border: config.running ? "1px solid #27272a" : "1px solid #e4e4e7",
+        }}
+      >
+        <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 2 }}>
+          <Box>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <ScheduleIcon sx={{ color: config.running ? "#22c55e" : "#71717a" }} />
+              <Typography sx={{ fontWeight: 800, fontSize: "1.02rem" }}>
+                {config.running ? "Daily Queue Auto-Poster ACTIVE" : "Daily Queue Auto-Poster PAUSED"}
+              </Typography>
+              <Chip
+                size="small"
+                label={`${queue.length} in Queue`}
+                sx={{ fontWeight: 700, bgcolor: config.running ? "#27272a" : "#e4e4e7", color: config.running ? "#ffffff" : "#09090b" }}
+              />
+            </Box>
+            <Typography sx={{ fontSize: "0.82rem", color: config.running ? "#a1a1aa" : "#71717a", mt: 0.3 }}>
+              Automatically publishes 1 queued item every day at the selected time in exact fixed order (#1 on Day 1, #2 on Day 2, ...).
+            </Typography>
+          </Box>
+
+          <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.5 }}>
+            <TextField
+              type="time"
+              size="small"
+              label="Daily Time (IST)"
+              value={config.dailyPostTime || "12:00"}
+              disabled={savingTime}
+              onChange={(e) => handleSaveDailyTime(e.target.value)}
+              InputLabelProps={{ shrink: true }}
+              sx={{
+                width: 155,
+                bgcolor: "#ffffff",
+                borderRadius: "8px",
+              }}
+            />
+            <Button
+              variant="contained"
+              onClick={handleToggleAuto}
+              disabled={togglingAuto}
+              startIcon={togglingAuto ? <CircularProgress size={16} color="inherit" /> : config.running ? <PauseIcon /> : <PlayArrowIcon />}
+              sx={{
+                borderRadius: "10px",
+                textTransform: "none",
+                fontWeight: 800,
+                bgcolor: config.running ? "#ef4444" : "#16a34a",
+                color: "#ffffff",
+                "&:hover": { bgcolor: config.running ? "#dc2626" : "#15803d" },
+              }}
+            >
+              {config.running ? "Pause Auto-Poster" : "Start Daily Auto-Poster"}
+            </Button>
+          </Box>
+        </Box>
+        {config.lastError && (
+          <Alert severity="warning" sx={{ mt: 2, borderRadius: "10px" }}>
+            Last notice: {config.lastError}
+          </Alert>
+        )}
+      </Paper>
+
+      {/* UPLOAD MODE SELECTOR */}
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.2, mb: 2.5 }}>
+        <Button
+          variant={uploadSection === "merged" ? "contained" : "outlined"}
+          startIcon={<MergeTypeIcon />}
+          onClick={() => setUploadSection("merged")}
+          sx={{
+            borderRadius: "12px",
+            textTransform: "none",
+            fontWeight: 800,
+            bgcolor: uploadSection === "merged" ? "#09090b" : "transparent",
+            color: uploadSection === "merged" ? "#ffffff" : "#09090b",
+            borderColor: "#d4d4d8",
+          }}
+        >
+          1. Multi-Clip Sequence Merger (Story / Merged Video)
+        </Button>
+        <Button
+          variant={uploadSection === "single" ? "contained" : "outlined"}
+          startIcon={<MovieCreationIcon />}
+          onClick={() => setUploadSection("single")}
+          sx={{
+            borderRadius: "12px",
+            textTransform: "none",
+            fontWeight: 800,
+            bgcolor: uploadSection === "single" ? "#09090b" : "transparent",
+            color: uploadSection === "single" ? "#ffffff" : "#09090b",
+            borderColor: "#d4d4d8",
+          }}
+        >
+          2. Single Clip Uploader (Single Post or Batch #1..#N Queue)
+        </Button>
+      </Box>
+
+      {/* SECTION 1: MULTI-CLIP SEQUENCE MERGER */}
+      {uploadSection === "merged" && (
+        <Paper sx={{ ...cardStyle, mb: 3, border: "2px solid #09090b" }}>
+          <Typography sx={{ ...headingStyle, fontSize: "1.12rem", mb: 0.5 }}>
+            Merge Multiple Short Clips in Exact Sequence
+          </Typography>
+          <Typography sx={{ fontSize: "0.84rem", color: "#52525b", mb: 2 }}>
+            Add multiple short clips (e.g. 5 clips). Arrange their exact order (#1 → #2 → #3...) using Up/Down arrows, and the server merges them into one seamless video before publishing or adding to your daily queue.
+          </Typography>
+
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1.15fr 1fr" }, gap: 2.5 }}>
+            <Box>
+              <input
+                ref={mergedInputRef}
+                type="file"
+                multiple
+                accept="video/*,.mp4,.mov,.webm,.mkv"
+                style={{ display: "none" }}
+                onChange={handleSelectMergedClips}
+              />
+              <Box
+                onClick={() => mergedInputRef.current?.click()}
+                sx={{
+                  p: 2.5,
+                  borderRadius: "12px",
+                  border: "2px dashed #d4d4d8",
+                  bgcolor: "#fafafa",
+                  textAlign: "center",
+                  cursor: "pointer",
+                  mb: 2,
+                  "&:hover": { borderColor: "#09090b", bgcolor: "#f4f4f5" },
+                }}
+              >
+                <CloudUploadIcon sx={{ fontSize: 32, color: "#09090b" }} />
+                <Typography sx={{ fontWeight: 800, fontSize: "0.92rem" }}>
+                  Click to Select / Add Short Clips ({mergedClips.length} selected)
+                </Typography>
+                <Typography sx={{ fontSize: "0.76rem", color: "#71717a" }}>
+                  Clips will merge in exact sequence #1 → #{Math.max(1, mergedClips.length)}
+                </Typography>
+              </Box>
+
+              {mergedClips.length > 0 && (
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                  {mergedClips.map((c, idx) => (
+                    <Box
+                      key={c.id}
+                      sx={{
+                        p: 1.2,
+                        borderRadius: "10px",
+                        border: "1px solid #e4e4e7",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 1,
+                        bgcolor: "#ffffff",
+                      }}
+                    >
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+                        <Chip size="small" label={`#${idx + 1}`} sx={{ fontWeight: 800, bgcolor: "#09090b", color: "#ffffff" }} />
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography sx={{ fontWeight: 700, fontSize: "0.84rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {c.name}
+                          </Typography>
+                          <Typography sx={{ fontSize: "0.72rem", color: "#71717a" }}>
+                            {(c.size / (1024 * 1024)).toFixed(1)} MB
+                          </Typography>
+                        </Box>
+                      </Box>
+                      <Box sx={{ display: "flex", gap: 0.3, flexShrink: 0 }}>
+                        <IconButton size="small" disabled={idx === 0} onClick={() => moveLocalClip(setMergedClips, idx, -1)}>
+                          <ArrowUpwardIcon fontSize="small" />
+                        </IconButton>
+                        <IconButton size="small" disabled={idx === mergedClips.length - 1} onClick={() => moveLocalClip(setMergedClips, idx, 1)}>
+                          <ArrowDownwardIcon fontSize="small" />
+                        </IconButton>
+                        <IconButton size="small" color="error" onClick={() => setMergedClips((prev) => prev.filter((x) => x.id !== c.id))}>
+                          <DeleteOutlineIcon fontSize="small" />
+                        </IconButton>
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
+              )}
+            </Box>
+
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.6 }}>
+              <TextField
+                size="small"
+                label="Merged Video Title"
+                placeholder="e.g. Full Story Part 1"
+                value={mergedTitle}
+                onChange={(e) => setMergedTitle(e.target.value)}
+                fullWidth
+              />
+              <TextField
+                size="small"
+                label={isYT ? "Description" : "Caption"}
+                multiline
+                rows={3}
+                value={mergedCaption}
+                onChange={(e) => setMergedCaption(e.target.value)}
+                fullWidth
+              />
+              <TextField
+                size="small"
+                label={isYT ? "YouTube Tags (comma-separated)" : "Hashtags / Tags (comma-separated)"}
+                placeholder="e.g. story, shorts, viral"
+                value={mergedTags}
+                onChange={(e) => setMergedTags(e.target.value)}
+                fullWidth
+              />
+
+              <Box sx={{ display: "grid", gridTemplateColumns: isYT ? "1fr 1fr 1fr" : "1fr 1fr", gap: 1.2 }}>
+                {isYT ? (
+                  <>
+                    <FormControl size="small" fullWidth>
+                      <InputLabel>Format</InputLabel>
+                      <Select label="Format" value={mergedFormat} onChange={(e) => setMergedFormat(e.target.value)}>
+                        <MenuItem value="short">9:16 Short</MenuItem>
+                        <MenuItem value="long">16:9 Video</MenuItem>
+                      </Select>
+                    </FormControl>
+                    <FormControl size="small" fullWidth>
+                      <InputLabel>Privacy</InputLabel>
+                      <Select label="Privacy" value={mergedPrivacy} onChange={(e) => setMergedPrivacy(e.target.value)}>
+                        <MenuItem value="public">Public</MenuItem>
+                        <MenuItem value="unlisted">Unlisted</MenuItem>
+                        <MenuItem value="private">Private</MenuItem>
+                      </Select>
+                    </FormControl>
+                  </>
+                ) : (
+                  <FormControl size="small" fullWidth>
+                    <InputLabel>Post Type</InputLabel>
+                    <Select label="Post Type" value={mergedPostType} onChange={(e) => setMergedPostType(e.target.value)}>
+                      <MenuItem value="reel">Reel (Feed + Reels)</MenuItem>
+                      <MenuItem value="story">Instagram Story</MenuItem>
+                    </Select>
+                  </FormControl>
+                )}
+
+                <TextField
+                  size="small"
+                  type="number"
+                  label="Queue Pos # (Optional)"
+                  placeholder={`End (#${queue.length + 1})`}
+                  value={mergedQueuePos}
+                  onChange={(e) => setMergedQueuePos(e.target.value)}
+                  inputProps={{ min: 1 }}
+                  fullWidth
+                />
+              </Box>
+
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.2, mt: "auto" }}>
+                <Button
+                  variant="outlined"
+                  fullWidth
+                  disabled={submittingMerged}
+                  startIcon={submittingMerged ? <CircularProgress size={16} /> : <QueueIcon />}
+                  onClick={() => handleSubmitMerged("queue")}
+                  sx={{ flex: 1, borderRadius: "10px", textTransform: "none", fontWeight: 800, borderColor: "#09090b", color: "#09090b", py: 1.2 }}
+                >
+                  {submittingMerged ? "Merging..." : "Merge & Add to Queue"}
+                </Button>
+                <Button
+                  variant="contained"
+                  fullWidth
+                  disabled={submittingMerged}
+                  startIcon={submittingMerged ? <CircularProgress size={16} color="inherit" /> : <PublishIcon />}
+                  onClick={() => handleSubmitMerged("publish_now")}
+                  sx={{ flex: 1, borderRadius: "10px", textTransform: "none", fontWeight: 800, bgcolor: "#09090b", py: 1.2 }}
+                >
+                  {submittingMerged ? "Merging & Publishing..." : "Merge & Publish Now"}
+                </Button>
+              </Box>
+            </Box>
+          </Box>
+        </Paper>
+      )}
+
+      {/* SECTION 2: SINGLE CLIP UPLOADER / BATCH QUEUE */}
+      {uploadSection === "single" && (
+        <Paper sx={{ ...cardStyle, mb: 3, border: "2px solid #09090b" }}>
+          <Typography sx={{ ...headingStyle, fontSize: "1.12rem", mb: 0.5 }}>
+            Single Clip Upload (Publish Now or Queue #1 to #N Daily)
+          </Typography>
+          <Typography sx={{ fontSize: "0.84rem", color: "#52525b", mb: 2 }}>
+            Select 1 clip to publish immediately or add to queue — OR select multiple separate clips (e.g. 6 clips) to load Queue #1 through #6 so the agent posts 1 each day automatically.
+          </Typography>
+
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1.15fr 1fr" }, gap: 2.5 }}>
+            <Box>
+              <input
+                ref={singleInputRef}
+                type="file"
+                multiple
+                accept="video/*,.mp4,.mov,.webm,.mkv"
+                style={{ display: "none" }}
+                onChange={handleSelectSingleClips}
+              />
+              <Box
+                onClick={() => singleInputRef.current?.click()}
+                sx={{
+                  p: 2.5,
+                  borderRadius: "12px",
+                  border: "2px dashed #d4d4d8",
+                  bgcolor: "#fafafa",
+                  textAlign: "center",
+                  cursor: "pointer",
+                  mb: 1.5,
+                  "&:hover": { borderColor: "#09090b", bgcolor: "#f4f4f5" },
+                }}
+              >
+                <CloudUploadIcon sx={{ fontSize: 32, color: "#09090b" }} />
+                <Typography sx={{ fontWeight: 800, fontSize: "0.92rem" }}>
+                  Select 1 Video Clip (or Multi-Select for Batch Queue)
+                </Typography>
+                <Typography sx={{ fontSize: "0.76rem", color: "#71717a" }}>
+                  {singleClips.length === 0
+                    ? "Supports MP4, MOV, WEBM, MKV up to 500MB"
+                    : `${singleClips.length} separate clip(s) staged`}
+                </Typography>
+              </Box>
+
+              {singleClips.length === 0 && (
+                <TextField
+                  size="small"
+                  label="Or Paste Direct Video URL (.mp4)"
+                  placeholder="https://..."
+                  value={singleVideoUrl}
+                  onChange={(e) => setSingleVideoUrl(e.target.value)}
+                  fullWidth
+                />
+              )}
+
+              {singleClips.length > 0 && (
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1, mt: 1 }}>
+                  {singleClips.map((c, idx) => (
+                    <Box
+                      key={c.id}
+                      sx={{
+                        p: 1.2,
+                        borderRadius: "10px",
+                        border: "1px solid #e4e4e7",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 1,
+                      }}
+                    >
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flex: 1, minWidth: 0 }}>
+                        <Chip
+                          size="small"
+                          label={`Slot #${(Number(singleQueuePos) || queue.length + 1) + idx}`}
+                          sx={{ fontWeight: 800, bgcolor: "#09090b", color: "#ffffff" }}
+                        />
+                        {singleClips.length > 1 ? (
+                          <TextField
+                            size="small"
+                            value={c.title}
+                            onChange={(e) =>
+                              setSingleClips((prev) =>
+                                prev.map((x) => (x.id === c.id ? { ...x, title: e.target.value } : x))
+                              )
+                            }
+                            placeholder={`Clip ${idx + 1} title`}
+                            fullWidth
+                          />
+                        ) : (
+                          <Typography sx={{ fontWeight: 700, fontSize: "0.84rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {c.name} ({(c.size / (1024 * 1024)).toFixed(1)} MB)
+                          </Typography>
+                        )}
+                      </Box>
+                      <Box sx={{ display: "flex", gap: 0.3, flexShrink: 0 }}>
+                        {singleClips.length > 1 && (
+                          <>
+                            <IconButton size="small" disabled={idx === 0} onClick={() => moveLocalClip(setSingleClips, idx, -1)}>
+                              <ArrowUpwardIcon fontSize="small" />
+                            </IconButton>
+                            <IconButton size="small" disabled={idx === singleClips.length - 1} onClick={() => moveLocalClip(setSingleClips, idx, 1)}>
+                              <ArrowDownwardIcon fontSize="small" />
+                            </IconButton>
+                          </>
+                        )}
+                        <IconButton size="small" color="error" onClick={() => setSingleClips((prev) => prev.filter((x) => x.id !== c.id))}>
+                          <DeleteOutlineIcon fontSize="small" />
+                        </IconButton>
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
+              )}
+            </Box>
+
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.6 }}>
+              {singleClips.length <= 1 && (
+                <TextField
+                  size="small"
+                  label="Title"
+                  placeholder="Enter video title"
+                  value={singleTitle}
+                  onChange={(e) => setSingleTitle(e.target.value)}
+                  fullWidth
+                />
+              )}
+              <TextField
+                size="small"
+                label={isYT ? "Description" : "Caption"}
+                multiline
+                rows={3}
+                value={singleCaption}
+                onChange={(e) => setSingleCaption(e.target.value)}
+                fullWidth
+              />
+              <TextField
+                size="small"
+                label={isYT ? "YouTube Tags (comma-separated)" : "Hashtags / Tags (comma-separated)"}
+                placeholder="e.g. reels, shorts, viral"
+                value={singleTags}
+                onChange={(e) => setSingleTags(e.target.value)}
+                fullWidth
+              />
+
+              <Box sx={{ display: "grid", gridTemplateColumns: isYT ? "1fr 1fr 1fr" : "1fr 1fr", gap: 1.2 }}>
+                {isYT ? (
+                  <>
+                    <FormControl size="small" fullWidth>
+                      <InputLabel>Format</InputLabel>
+                      <Select label="Format" value={singleFormat} onChange={(e) => setSingleFormat(e.target.value)}>
+                        <MenuItem value="short">9:16 Short</MenuItem>
+                        <MenuItem value="long">16:9 Video</MenuItem>
+                      </Select>
+                    </FormControl>
+                    <FormControl size="small" fullWidth>
+                      <InputLabel>Privacy</InputLabel>
+                      <Select label="Privacy" value={singlePrivacy} onChange={(e) => setSinglePrivacy(e.target.value)}>
+                        <MenuItem value="public">Public</MenuItem>
+                        <MenuItem value="unlisted">Unlisted</MenuItem>
+                        <MenuItem value="private">Private</MenuItem>
+                      </Select>
+                    </FormControl>
+                  </>
+                ) : (
+                  <FormControl size="small" fullWidth>
+                    <InputLabel>Post Type</InputLabel>
+                    <Select label="Post Type" value={singlePostType} onChange={(e) => setSinglePostType(e.target.value)}>
+                      <MenuItem value="reel">Reel (Feed + Reels)</MenuItem>
+                      <MenuItem value="story">Instagram Story</MenuItem>
+                    </Select>
+                  </FormControl>
+                )}
+
+                <TextField
+                  size="small"
+                  type="number"
+                  label="Queue Pos # (Optional)"
+                  placeholder={`End (#${queue.length + 1})`}
+                  value={singleQueuePos}
+                  onChange={(e) => setSingleQueuePos(e.target.value)}
+                  inputProps={{ min: 1 }}
+                  fullWidth
+                />
+              </Box>
+
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.2, mt: "auto" }}>
+                <Button
+                  variant="outlined"
+                  fullWidth
+                  disabled={submittingSingle}
+                  startIcon={submittingSingle ? <CircularProgress size={16} /> : <QueueIcon />}
+                  onClick={() => handleSubmitSingle("queue")}
+                  sx={{ flex: 1, borderRadius: "10px", textTransform: "none", fontWeight: 800, borderColor: "#09090b", color: "#09090b", py: 1.2 }}
+                >
+                  {submittingSingle
+                    ? "Uploading..."
+                    : singleClips.length > 1
+                    ? `Queue All ${singleClips.length} Clips in Order`
+                    : "Add Clip to Daily Queue"}
+                </Button>
+                {singleClips.length <= 1 && (
+                  <Button
+                    variant="contained"
+                    fullWidth
+                    disabled={submittingSingle}
+                    startIcon={submittingSingle ? <CircularProgress size={16} color="inherit" /> : <PublishIcon />}
+                    onClick={() => handleSubmitSingle("publish_now")}
+                    sx={{ flex: 1, borderRadius: "10px", textTransform: "none", fontWeight: 800, bgcolor: "#09090b", py: 1.2 }}
+                  >
+                    {submittingSingle ? "Publishing..." : "Publish Single Clip Now"}
+                  </Button>
+                )}
+              </Box>
+            </Box>
+          </Box>
+        </Paper>
+      )}
+
+      {/* FIXED-POSITION DAILY QUEUE (#1 -> #2 -> #3...) */}
+      <Paper sx={{ ...cardStyle, mb: 3 }}>
+        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2, flexWrap: "wrap", gap: 1 }}>
+          <Box>
+            <Typography sx={{ ...headingStyle, fontSize: "1.15rem" }}>
+              Fixed-Position Daily Queue ({queue.length})
+            </Typography>
+            <Typography sx={{ fontSize: "0.82rem", color: "#71717a" }}>
+              Position #1 auto-posts on Day 1 at {config.dailyPostTime || "12:00"} IST, Position #2 on Day 2, and so on. Reorder or change any fixed position anytime.
+            </Typography>
+          </Box>
+        </Box>
+
+        {queue.length === 0 ? (
+          <Box sx={{ p: 4, textAlign: "center", bgcolor: "#fafafa", borderRadius: "12px", border: "1px dashed #d4d4d8" }}>
+            <Typography sx={{ color: "#71717a", fontSize: "0.9rem" }}>
+              Your daily queue is empty. Use Section 1 (Merge Clips) or Section 2 (Single / Batch Clips) above to add videos into fixed Queue #1, #2, #3...
+            </Typography>
+          </Box>
+        ) : (
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+            {queue.map((item, idx) => {
+              const titleText = isYT ? item.title : item.topic;
+              const descText = isYT ? item.description : item.caption;
+              const tagsList = isYT ? item.tags || [] : item.hashtags || [];
+              const pos = item.queuePosition || idx + 1;
+
+              return (
+                <Box
+                  key={item._id}
+                  sx={{
+                    p: 2,
+                    borderRadius: "12px",
+                    border: idx === 0 ? "2px solid #09090b" : "1px solid #e4e4e7",
+                    bgcolor: idx === 0 ? "#fafafa" : "#ffffff",
+                    display: "flex",
+                    flexDirection: { xs: "column", md: "row" },
+                    justifyContent: "space-between",
+                    alignItems: { xs: "stretch", md: "center" },
+                    gap: 2,
+                  }}
+                >
+                  <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.8, minWidth: 0, flex: 1 }}>
+                    {item.assetUrl && (
+                      <Box sx={{ width: 72, height: 100, borderRadius: "8px", overflow: "hidden", bgcolor: "#09090b", flexShrink: 0 }}>
+                        <video src={item.assetUrl} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                      </Box>
+                    )}
+
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                      <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 0.8, mb: 0.6 }}>
+                        <Chip
+                          size="small"
+                          label={`Queue #${pos}`}
+                          sx={{ fontWeight: 800, bgcolor: "#09090b", color: "#ffffff" }}
+                        />
+                        <Chip
+                          size="small"
+                          label={idx === 0 ? "Next Auto-Post (Day 1)" : `Scheduled Day +${idx}`}
+                          sx={{ fontWeight: 700, bgcolor: idx === 0 ? "#dcfce7" : "#f4f4f5", color: idx === 0 ? "#166534" : "#52525b" }}
+                        />
+                        <Chip
+                          size="small"
+                          label={item.uploadType === "merged_story" ? `Merged (${item.clipCount || 2} clips)` : "Single Clip"}
+                          sx={{ fontWeight: 700, bgcolor: "#eff6ff", color: "#1d4ed8" }}
+                        />
+                        {!isYT && (
+                          <Chip size="small" label={item.type === "story" ? "Story" : "Reel"} sx={{ fontWeight: 700 }} />
+                        )}
+                      </Box>
+
+                      <Typography sx={{ fontWeight: 800, fontSize: "0.96rem", wordBreak: "break-word" }}>
+                        {titleText}
+                      </Typography>
+                      {descText && (
+                        <Typography sx={{ fontSize: "0.8rem", color: "#52525b", mt: 0.3, wordBreak: "break-word" }}>
+                          {descText.slice(0, 140)}
+                        </Typography>
+                      )}
+                      {tagsList.length > 0 && (
+                        <Typography sx={{ fontSize: "0.75rem", color: "#71717a", mt: 0.4 }}>
+                          {tagsList.join(" · ")}
+                        </Typography>
+                      )}
+                    </Box>
+                  </Box>
+
+                  <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 0.8 }}>
+                    <IconButton
+                      size="small"
+                      disabled={idx === 0 || busyId === item._id}
+                      onClick={() => handleMoveQueued(item._id, pos - 1)}
+                      title="Move Up"
+                    >
+                      <ArrowUpwardIcon fontSize="small" />
+                    </IconButton>
+                    <IconButton
+                      size="small"
+                      disabled={idx === queue.length - 1 || busyId === item._id}
+                      onClick={() => handleMoveQueued(item._id, pos + 1)}
+                      title="Move Down"
+                    >
+                      <ArrowDownwardIcon fontSize="small" />
+                    </IconButton>
+
+                    <TextField
+                      size="small"
+                      type="number"
+                      value={positionInputs[item._id] ?? String(pos)}
+                      onChange={(e) => setPositionInputs((p) => ({ ...p, [item._id]: e.target.value }))}
+                      onBlur={() => {
+                        const target = Number(positionInputs[item._id]);
+                        if (target >= 1 && target !== pos) {
+                          handleMoveQueued(item._id, target);
+                        }
+                      }}
+                      inputProps={{ min: 1, max: queue.length, style: { textAlign: "center", width: 42 } }}
+                      title="Fixed Queue Position"
+                    />
+
+                    <IconButton size="small" onClick={() => openEditDialog(item)} title="Edit Details">
+                      <EditIcon fontSize="small" />
+                    </IconButton>
+
+                    <Button
+                      size="small"
+                      variant="contained"
+                      disabled={busyId === item._id}
+                      onClick={() => handlePublishQueuedNow(item._id)}
+                      sx={{ borderRadius: "8px", textTransform: "none", fontWeight: 700, bgcolor: "#09090b" }}
+                    >
+                      {busyId === item._id ? <CircularProgress size={14} color="inherit" /> : "Post Now"}
+                    </Button>
+
+                    <IconButton
+                      size="small"
+                      color="error"
+                      disabled={busyId === item._id}
+                      onClick={() => handleDeleteContent(item._id)}
+                      title="Remove from Queue"
+                    >
+                      <DeleteOutlineIcon fontSize="small" />
+                    </IconButton>
+                  </Box>
+                </Box>
+              );
+            })}
+          </Box>
+        )}
+      </Paper>
+
+      {/* PUBLISHED HISTORY */}
+      <Paper sx={cardStyle}>
+        <Typography sx={{ ...headingStyle, fontSize: "1.1rem", mb: 1.5 }}>
+          Published &amp; Recent History ({published.length})
+        </Typography>
+        {published.length === 0 ? (
+          <Typography sx={{ fontSize: "0.86rem", color: "#71717a" }}>
+            No videos published yet.
+          </Typography>
+        ) : (
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.5 }}>
+            {published.map((item) => (
+              <Box
+                key={item._id}
+                sx={{
+                  p: 1.6,
+                  borderRadius: "10px",
+                  border: "1px solid #e4e4e7",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 1,
+                }}
+              >
+                <Box sx={{ minWidth: 0 }}>
+                  <Box sx={{ display: "flex", gap: 0.8, alignItems: "center", mb: 0.4 }}>
+                    <Chip
+                      size="small"
+                      label={item.status === "published" ? "Published" : "Failed"}
+                      sx={{
+                        fontWeight: 700,
+                        fontSize: "0.7rem",
+                        bgcolor: item.status === "published" ? "#dcfce7" : "#fee2e2",
+                        color: item.status === "published" ? "#166534" : "#b91c1c",
+                      }}
+                    />
+                    <Typography sx={{ fontSize: "0.72rem", color: "#71717a" }}>
+                      {item.publishedAt ? new Date(item.publishedAt).toLocaleString() : ""}
+                    </Typography>
+                  </Box>
+                  <Typography sx={{ fontWeight: 700, fontSize: "0.88rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {isYT ? item.title : item.topic}
+                  </Typography>
+                  {item.error && (
+                    <Typography sx={{ fontSize: "0.74rem", color: "#dc2626" }}>{item.error}</Typography>
+                  )}
+                  {isYT && item.youtubeUrl && (
+                    <Link href={item.youtubeUrl} target="_blank" rel="noreferrer" sx={{ fontSize: "0.78rem", fontWeight: 700 }}>
+                      Watch on YouTube ↗
+                    </Link>
+                  )}
+                  {!isYT && item.instagramMediaId && (
+                    <Typography sx={{ fontSize: "0.75rem", color: "#15803d", fontWeight: 700 }}>
+                      IG Media ID: {item.instagramMediaId}
+                    </Typography>
+                  )}
+                </Box>
+                <IconButton size="small" color="error" onClick={() => handleDeleteContent(item._id)}>
+                  <DeleteOutlineIcon fontSize="small" />
+                </IconButton>
+              </Box>
+            ))}
+          </Box>
+        )}
+
+        {activities.length > 0 && (
+          <Box sx={{ mt: 2.5, pt: 2, borderTop: "1px solid #e4e4e7" }}>
+            <Typography sx={{ fontWeight: 700, fontSize: "0.82rem", color: "#71717a", mb: 1 }}>
+              Recent Activity
+            </Typography>
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.4 }}>
+              {activities.slice(0, 6).map((act) => (
+                <Typography key={act._id} sx={{ fontSize: "0.78rem", color: "#52525b" }}>
+                  • {act.message}
+                </Typography>
+              ))}
+            </Box>
+          </Box>
+        )}
+      </Paper>
+
+      {/* EDIT DIALOG */}
+      <Dialog open={Boolean(editItem)} onClose={() => setEditItem(null)} fullWidth maxWidth="sm">
+        <DialogTitle sx={{ fontWeight: 800 }}>Edit Queued Video</DialogTitle>
+        <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2, pt: "10px !important" }}>
+          <TextField
+            label="Title"
+            value={editForm.title}
+            onChange={(e) => setEditForm((p) => ({ ...p, title: e.target.value }))}
+            fullWidth
+          />
+          <TextField
+            label={isYT ? "Description" : "Caption"}
+            multiline
+            rows={3}
+            value={editForm.caption}
+            onChange={(e) => setEditForm((p) => ({ ...p, caption: e.target.value }))}
+            fullWidth
+          />
+          <TextField
+            label={isYT ? "Tags (comma-separated)" : "Hashtags / Tags (comma-separated)"}
+            value={editForm.tags}
+            onChange={(e) => setEditForm((p) => ({ ...p, tags: e.target.value }))}
+            fullWidth
+          />
+          <TextField
+            type="number"
+            label="Fixed Queue Position #"
+            value={editForm.queuePosition}
+            onChange={(e) => setEditForm((p) => ({ ...p, queuePosition: e.target.value }))}
+            inputProps={{ min: 1 }}
+            fullWidth
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setEditItem(null)} sx={{ textTransform: "none" }}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            disabled={savingEdit}
+            onClick={handleSaveEdit}
+            sx={{ textTransform: "none", fontWeight: 700, bgcolor: "#09090b" }}
+          >
+            {savingEdit ? "Saving..." : "Save Changes"}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Snackbar
+        open={snack.open}
+        autoHideDuration={5000}
+        onClose={() => setSnack((p) => ({ ...p, open: false }))}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      >
+        <Alert severity={snack.severity} variant="filled" sx={{ borderRadius: "10px", fontWeight: 600 }}>
+          {snack.text}
+        </Alert>
+      </Snackbar>
+    </Box>
+  );
+}

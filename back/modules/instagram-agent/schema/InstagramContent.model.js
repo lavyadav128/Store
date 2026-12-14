@@ -9,14 +9,17 @@ const audioTrackSchema = new mongoose.Schema({
 }, { _id: false });
 
 const instagramContentSchema = new mongoose.Schema({
-  type: { type: String, enum: ["post", "reel"], required: true },
-  status: { type: String, enum: ["draft", "ready", "scheduled", "publishing", "published", "failed"], default: "draft" },
-  topic: { type: String, required: true, trim: true },
+  type: { type: String, enum: ["post", "reel", "story"], default: "reel" },
+  status: { type: String, enum: ["draft", "ready", "scheduled", "publishing", "published", "failed"], default: "ready" },
+  uploadType: { type: String, enum: ["single", "merged_story", "story", "reel", "post"], default: "single" },
+  clipCount: { type: Number, default: 1 },
+  queuePosition: { type: Number, default: null, index: true },
+  topic: { type: String, default: "", trim: true },
   speaker: { type: String, default: "" },
   quote: { type: String, default: "" },
   quoteFingerprint: { type: String, default: "", index: true },
-  themeCategory: { type: String, default: "🌅 Nature's Morning" },
-  caption: { type: String, required: true },
+  themeCategory: { type: String, default: "Reel" },
+  caption: { type: String, default: "" },
   hashtags: { type: [String], default: [] },
   creativeBrief: { type: String, default: "" },
   aspectRatio: { type: String, enum: ["16:9", "9:16", "1:1"], default: "9:16" },

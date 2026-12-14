@@ -60,6 +60,13 @@ const youtubeContentSchema = new mongoose.Schema(
       enum: ["public", "unlisted", "private"],
       default: "public",
     },
+    uploadType: {
+      type: String,
+      enum: ["single", "merged_story", "story", "short", "long"],
+      default: "single",
+    },
+    clipCount: { type: Number, default: 1 },
+    queuePosition: { type: Number, default: null, index: true },
     youtubeVideoId: { type: String, default: "" },
     youtubeUrl: { type: String, default: "" },
 
