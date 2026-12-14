@@ -221,6 +221,14 @@ function clipsHaveUniformStream(infos) {
   );
 }
 
+function matchesRequestedAspect(baseInfo, aspectRatio) {
+  if (!aspectRatio || aspectRatio === "auto") return true;
+  const isPortrait = (baseInfo?.height || 0) >= (baseInfo?.width || 0);
+  if (aspectRatio === "9:16") return isPortrait;
+  if (aspectRatio === "16:9") return !isPortrait;
+  return true;
+}
+
 /**
  * Normalizes a single video clip into a uniform MPEG-TS segment using single-threaded FFmpeg
  * (~80 MB peak RAM, safe inside 512 MB Render containers) while preserving crisp CRF 16 quality.
@@ -299,8 +307,8 @@ export async function mergeClipsInSequence({
       infos.push(await probeVideoStreamInfo(p));
     }
 
-    // Fast lossless stream-copy path when all clips share dimensions, codec & audio layout
-    if (clipsHaveUniformStream(infos)) {
+    // Fast lossless stream-copy path when all clips share dimensions, codec & audio layout and match chosen aspect
+    if (clipsHaveUniformStream(infos) && matchesRequestedAspect(infos[0], aspectRatio)) {
       try {
         const listLines = filePaths
           .map((p) => `file '${path.resolve(p).replace(/\\/g, "/").replace(/'/g, "'\\''")}'`)

@@ -504,6 +504,7 @@ export async function createOrPublishInstagramUpload({
   caption = '',
   tags = '',
   postType = 'reel', // "reel" | "story"
+  aspectRatio = '9:16', // "9:16" | "16:9"
   uploadType = 'single', // "single" | "merged_story"
   mode = 'queue', // "publish_now" | "queue"
   queuePosition = null,
@@ -511,12 +512,13 @@ export async function createOrPublishInstagramUpload({
   const files = (filePaths || []).filter(Boolean);
   let assetUrl = String(videoUrl || '').trim();
   let clipCount = files.length || 1;
+  const normalizedAspectRatio = aspectRatio === '16:9' ? '16:9' : '9:16';
 
   try {
     if (files.length > 1 || (uploadType === 'merged_story' && files.length >= 1)) {
       const merged = await mergeClipsInSequence({
         filePaths: files,
-        aspectRatio: 'auto',
+        aspectRatio: normalizedAspectRatio,
         folder: 'instagram-agent/merged',
       });
       assetUrl = merged.videoUrl;
@@ -547,7 +549,7 @@ export async function createOrPublishInstagramUpload({
     caption: cleanCaption,
     hashtags,
     themeCategory: normalizedType === 'story' ? 'Story' : 'Reel',
-    aspectRatio: '9:16',
+    aspectRatio: normalizedAspectRatio,
     assetUrl,
     assetSource: 'admin',
     status: 'ready',

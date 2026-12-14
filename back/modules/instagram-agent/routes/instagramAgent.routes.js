@@ -139,6 +139,8 @@ router.post("/upload-merged", videoUpload.array("clips", 20), async (req, res) =
     if (!filePaths.length && !req.body.videoUrl) {
       return res.status(400).json({ error: "Please select video clips to merge in sequence." });
     }
+    const aspectRatio =
+      req.body.aspectRatio === "16:9" || req.body.format === "long" ? "16:9" : "9:16";
     const payload = {
       filePaths,
       videoUrl: req.body.videoUrl || "",
@@ -146,6 +148,7 @@ router.post("/upload-merged", videoUpload.array("clips", 20), async (req, res) =
       caption: req.body.caption || "",
       tags: req.body.tags || "",
       postType: req.body.postType === "story" ? "story" : "reel",
+      aspectRatio,
       uploadType: "merged_story",
       mode: req.body.mode === "publish_now" ? "publish_now" : "queue",
       queuePosition: req.body.queuePosition ? Number(req.body.queuePosition) : null,
@@ -198,6 +201,8 @@ router.post("/upload-single", videoUpload.array("clips", 20), async (req, res) =
   try {
     const mode = req.body.mode === "publish_now" ? "publish_now" : "queue";
     const postType = req.body.postType === "story" ? "story" : "reel";
+    const aspectRatio =
+      req.body.aspectRatio === "16:9" || req.body.format === "long" ? "16:9" : "9:16";
 
     if (filePaths.length > 1) {
       if (mode === "publish_now") {
@@ -229,6 +234,7 @@ router.post("/upload-single", videoUpload.array("clips", 20), async (req, res) =
           caption: req.body.caption || itemTitle,
           tags: req.body.tags || "",
           postType,
+          aspectRatio,
           uploadType: "single",
           mode: "queue",
           queuePosition: startPos ? startPos + i : null,
@@ -251,6 +257,7 @@ router.post("/upload-single", videoUpload.array("clips", 20), async (req, res) =
       caption: req.body.caption || "",
       tags: req.body.tags || "",
       postType,
+      aspectRatio,
       uploadType: "single",
       mode,
       queuePosition: req.body.queuePosition ? Number(req.body.queuePosition) : null,
@@ -280,6 +287,9 @@ router.patch("/queue/:id", async (req, res) => {
     if (["reel", "story", "post"].includes(req.body.postType)) {
       doc.type = req.body.postType;
       doc.themeCategory = req.body.postType === "story" ? "Story" : "Reel";
+    }
+    if (["9:16", "16:9"].includes(req.body.aspectRatio)) {
+      doc.aspectRatio = req.body.aspectRatio;
     }
     await doc.save();
 

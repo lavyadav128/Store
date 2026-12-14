@@ -278,6 +278,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       } else {
         fd.append("caption", mergedCaption.trim());
         fd.append("postType", mergedPostType);
+        fd.append("aspectRatio", mergedFormat === "long" ? "16:9" : "9:16");
       }
       fd.append("tags", mergedTags.trim());
       fd.append("mode", mode);
@@ -414,6 +415,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       } else {
         fd.append("caption", singleCaption.trim());
         fd.append("postType", singlePostType);
+        fd.append("aspectRatio", singleFormat === "long" ? "16:9" : "9:16");
       }
       fd.append("tags", singleTags.trim());
       fd.append("mode", mode);
@@ -1049,25 +1051,23 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                 fullWidth
               />
 
-              <Box sx={{ display: "grid", gridTemplateColumns: isYT ? "1fr 1fr 1fr" : "1fr 1fr", gap: 1.2 }}>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr 1fr" }, gap: 1.2 }}>
+                <FormControl size="small" fullWidth>
+                  <InputLabel>Format</InputLabel>
+                  <Select label="Format" value={mergedFormat} onChange={(e) => setMergedFormat(e.target.value)}>
+                    <MenuItem value="short">{isYT ? "9:16 Short" : "9:16 Vertical"}</MenuItem>
+                    <MenuItem value="long">{isYT ? "16:9 Video" : "16:9 Landscape"}</MenuItem>
+                  </Select>
+                </FormControl>
                 {isYT ? (
-                  <>
-                    <FormControl size="small" fullWidth>
-                      <InputLabel>Format</InputLabel>
-                      <Select label="Format" value={mergedFormat} onChange={(e) => setMergedFormat(e.target.value)}>
-                        <MenuItem value="short">9:16 Short</MenuItem>
-                        <MenuItem value="long">16:9 Video</MenuItem>
-                      </Select>
-                    </FormControl>
-                    <FormControl size="small" fullWidth>
-                      <InputLabel>Privacy</InputLabel>
-                      <Select label="Privacy" value={mergedPrivacy} onChange={(e) => setMergedPrivacy(e.target.value)}>
-                        <MenuItem value="public">Public</MenuItem>
-                        <MenuItem value="unlisted">Unlisted</MenuItem>
-                        <MenuItem value="private">Private</MenuItem>
-                      </Select>
-                    </FormControl>
-                  </>
+                  <FormControl size="small" fullWidth>
+                    <InputLabel>Privacy</InputLabel>
+                    <Select label="Privacy" value={mergedPrivacy} onChange={(e) => setMergedPrivacy(e.target.value)}>
+                      <MenuItem value="public">Public</MenuItem>
+                      <MenuItem value="unlisted">Unlisted</MenuItem>
+                      <MenuItem value="private">Private</MenuItem>
+                    </Select>
+                  </FormControl>
                 ) : (
                   <FormControl size="small" fullWidth>
                     <InputLabel>Post Type</InputLabel>
@@ -1261,25 +1261,23 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                 fullWidth
               />
 
-              <Box sx={{ display: "grid", gridTemplateColumns: isYT ? "1fr 1fr 1fr" : "1fr 1fr", gap: 1.2 }}>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr 1fr" }, gap: 1.2 }}>
+                <FormControl size="small" fullWidth>
+                  <InputLabel>Format</InputLabel>
+                  <Select label="Format" value={singleFormat} onChange={(e) => setSingleFormat(e.target.value)}>
+                    <MenuItem value="short">{isYT ? "9:16 Short" : "9:16 Vertical"}</MenuItem>
+                    <MenuItem value="long">{isYT ? "16:9 Video" : "16:9 Landscape"}</MenuItem>
+                  </Select>
+                </FormControl>
                 {isYT ? (
-                  <>
-                    <FormControl size="small" fullWidth>
-                      <InputLabel>Format</InputLabel>
-                      <Select label="Format" value={singleFormat} onChange={(e) => setSingleFormat(e.target.value)}>
-                        <MenuItem value="short">9:16 Short</MenuItem>
-                        <MenuItem value="long">16:9 Video</MenuItem>
-                      </Select>
-                    </FormControl>
-                    <FormControl size="small" fullWidth>
-                      <InputLabel>Privacy</InputLabel>
-                      <Select label="Privacy" value={singlePrivacy} onChange={(e) => setSinglePrivacy(e.target.value)}>
-                        <MenuItem value="public">Public</MenuItem>
-                        <MenuItem value="unlisted">Unlisted</MenuItem>
-                        <MenuItem value="private">Private</MenuItem>
-                      </Select>
-                    </FormControl>
-                  </>
+                  <FormControl size="small" fullWidth>
+                    <InputLabel>Privacy</InputLabel>
+                    <Select label="Privacy" value={singlePrivacy} onChange={(e) => setSinglePrivacy(e.target.value)}>
+                      <MenuItem value="public">Public</MenuItem>
+                      <MenuItem value="unlisted">Unlisted</MenuItem>
+                      <MenuItem value="private">Private</MenuItem>
+                    </Select>
+                  </FormControl>
                 ) : (
                   <FormControl size="small" fullWidth>
                     <InputLabel>Post Type</InputLabel>
@@ -1404,6 +1402,11 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                         {!isYT && (
                           <Chip size="small" label={item.type === "story" ? "Story" : "Reel"} sx={{ fontWeight: 700 }} />
                         )}
+                        <Chip
+                          size="small"
+                          label={item.aspectRatio || (isYT && item.format === "long" ? "16:9" : "9:16")}
+                          sx={{ fontWeight: 700, bgcolor: "#f4f4f5", color: "#09090b" }}
+                        />
                       </Box>
 
                       <Typography sx={{ fontWeight: 800, fontSize: "0.96rem", wordBreak: "break-word" }}>
