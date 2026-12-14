@@ -17,7 +17,8 @@ import Resource from '../notes/schema/Resource.model.js';
 import Batch from '../batches/schema/batches.model.js';
 import Purchase from '../commerce/schema/purchase.model.js';
 import { User } from '../auth/schema/user.model.js';
-import { generateContentDraft, publishDueContent, startInstagramAgent, stopInstagramAgent } from '../instagram-agent/services/instagramAgent.service.js';
+import { publishContent, startInstagramAgent, stopInstagramAgent } from '../instagram-agent/services/instagramAgent.service.js';
+import { getNextQueuedItem } from '../../shared/services/queueManager.service.js';
 import { updatePolicy } from '../revenue-recovery/services/policyService.js';
 
 export async function getPochiAdminContext() {
@@ -264,21 +265,14 @@ export async function askPochi(query = '', adminUser, history = []) {
     };
   }
 
-  // Instagram Growth Agent Actions: Draft quote / start / stop / publish
+  // Instagram Growth Agent Actions: Navigate / start / stop / publish next queued
   if (/(?:draft|create|generate)\s+(?:a\s+)?(?:new\s+)?(?:quote|post|reel)(?:\s+on|\s+about)?\s*(.*)/i.test(q)) {
-    const topicMatch = q.match(/(?:draft|create|generate)\s+(?:a\s+)?(?:new\s+)?(?:quote|post|reel)(?:\s+on|\s+about)?\s*(.*)/i);
-    const categoryOrTopic = topicMatch?.[1]?.trim() || "Life Wisdom";
-    try {
-      const draft = await generateContentDraft({ topic: categoryOrTopic, category: categoryOrTopic });
-      return {
-        voiceText: `I have drafted a unique ${draft.themeCategory || 'motivational'} quote by ${draft.speaker || 'a master speaker'} with the Ultimate Dreams anthem attached, Admin.`,
-        visualReply: `Drafted: **"${draft.quote?.slice(0, 80)}..."** — ${draft.speaker} (${draft.themeCategory}) with 🎵 **Ultimate Dreams Anthem**.`,
-        action: "NAVIGATE_VIEW",
-        targetView: "instagram",
-      };
-    } catch (e) {
-      console.warn("Pochi draft error:", e.message);
-    }
+    return {
+      voiceText: "Opening Instagram Agent so you can upload a single clip or merge multiple clips in sequence.",
+      visualReply: "Opened **Instagram Agent** (Multi-Clip Merger & Daily Queue).",
+      action: "NAVIGATE_VIEW",
+      targetView: "instagram",
+    };
   }
 
   if (/(?:start|turn on|activate|enable)\s+(?:the\s+)?instagram(?:\s+agent|\s+growth\s+agent)?/i.test(q)) {
@@ -302,12 +296,19 @@ export async function askPochi(query = '', adminUser, history = []) {
   }
 
   if (/(?:publish|post)\s+(?:now|due|scheduled|latest)(?:\s+post|\s+quote|\s+reel)?/i.test(q)) {
-    const pubRes = await publishDueContent();
+    const nextItem = await getNextQueuedItem(InstagramContent);
+    if (!nextItem) {
+      return {
+        voiceText: "There are no queued videos in the Instagram queue right now.",
+        visualReply: "Your Instagram daily queue is empty.",
+        action: "NAVIGATE_VIEW",
+        targetView: "instagram",
+      };
+    }
+    await publishContent(nextItem);
     return {
-      voiceText: pubRes.published > 0
-        ? `Successfully published ${pubRes.published} due post to Instagram with the Ultimate Dreams anthem, Admin.`
-        : "There are no scheduled posts due for publishing right now.",
-      visualReply: `Published **${pubRes.published}** posts to Instagram.`,
+      voiceText: `Published Queue #${nextItem.queuePosition || 1} "${nextItem.topic}" to Instagram.`,
+      visualReply: `Published **${nextItem.topic}** to Instagram.`,
       action: "NAVIGATE_VIEW",
       targetView: "instagram",
     };

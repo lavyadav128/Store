@@ -191,14 +191,19 @@ export async function getAccountSnapshot(forceRefresh = false) {
   }
 
   try {
-    const data = await graph(`/${accountId}?fields=id,username,name,followers_count,media_count`);
+    const data = await graph(
+      `/${accountId}?fields=id,username,name,profile_picture_url,followers_count,follows_count,media_count,biography`
+    );
     accountSnapshotCache = {
       connected: true,
       id: data.id,
       username: data.username || 'instagram',
       name: data.name || '',
+      profilePictureUrl: data.profile_picture_url || '',
       followers: data.followers_count !== undefined && data.followers_count !== null ? Number(data.followers_count) : null,
+      follows: data.follows_count !== undefined && data.follows_count !== null ? Number(data.follows_count) : null,
       mediaCount: Number(data.media_count || 0),
+      biography: data.biography || '',
       message: '',
     };
     accountSnapshotCacheTime = now;
@@ -207,8 +212,12 @@ export async function getAccountSnapshot(forceRefresh = false) {
     accountSnapshotCache = {
       connected: true,
       username: accountSnapshotCache?.username || 'instagram',
+      name: accountSnapshotCache?.name || '',
+      profilePictureUrl: accountSnapshotCache?.profilePictureUrl || '',
       followers: accountSnapshotCache?.followers ?? null,
+      follows: accountSnapshotCache?.follows ?? null,
       mediaCount: accountSnapshotCache?.mediaCount ?? null,
+      biography: accountSnapshotCache?.biography || '',
       message: `Account connected (${error.message})`,
     };
     accountSnapshotCacheTime = now;
@@ -437,10 +446,10 @@ export async function deleteInstagramContentItem(id) {
   await normalizeQueuePositions(InstagramContent);
 }
 
-export async function getInstagramOverviewPayload() {
+export async function getInstagramOverviewPayload(forceRefresh = false) {
   const [config, account, queue, recentPublished, activities] = await Promise.all([
     getInstagramConfig(),
-    getAccountSnapshot(),
+    getAccountSnapshot(forceRefresh),
     getQueuedItems(InstagramContent),
     InstagramContent.find({ status: { $in: ['published', 'failed'] } })
       .sort({ publishedAt: -1, createdAt: -1 })

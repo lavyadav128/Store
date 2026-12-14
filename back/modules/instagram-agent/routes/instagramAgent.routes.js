@@ -9,6 +9,7 @@ import {
   createOrPublishInstagramUpload,
   deleteInstagramContentItem,
   exchangeLongLivedToken,
+  getAccountSnapshot,
   getInstagramConfig,
   getInstagramOverviewPayload,
   publishContent,
@@ -49,12 +50,22 @@ const videoUpload = multer({
   },
 });
 
-router.get("/overview", async (_req, res) => {
+router.get("/overview", async (req, res) => {
   try {
-    const data = await getInstagramOverviewPayload();
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const data = await getInstagramOverviewPayload(forceRefresh);
     res.json({ success: true, ...data });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/sync-account", async (_req, res) => {
+  try {
+    const account = await getAccountSnapshot(true);
+    res.json({ success: true, account });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 

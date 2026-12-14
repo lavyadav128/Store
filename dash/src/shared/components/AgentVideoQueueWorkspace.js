@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
+  Avatar,
   Box,
   Button,
   Chip,
@@ -20,6 +21,8 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import PeopleAltOutlinedIcon from "@mui/icons-material/PeopleAltOutlined";
+import VisibilityIcon from "@mui/icons-material/Visibility";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
@@ -52,6 +55,21 @@ const authOnlyHeaders = () => {
   const token = localStorage.getItem("token");
   return token ? { Authorization: `Bearer ${token}` } : {};
 };
+
+async function safeParseJson(res) {
+  const raw = await res.text();
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    const looksLikeHtml = /^\s*</.test(raw);
+    if (looksLikeHtml) {
+      throw new Error(
+        `Backend route unavailable (HTTP ${res.status}). Restart the backend server ('node index.js') to load the latest routes.`
+      );
+    }
+    throw new Error(raw?.slice(0, 160) || `Invalid server response (HTTP ${res.status})`);
+  }
+}
 
 const cardStyle = {
   borderRadius: "16px",
@@ -122,28 +140,47 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
   // ── YOUTUBE OAUTH ──
   const [syncingChannel, setSyncingChannel] = useState(false);
 
-  const loadOverview = useCallback(async () => {
-    try {
-      const res = await fetch(`${apiBase}/overview`, { headers: jsonHeaders() });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to load agent overview.");
-      setConfig(data.config || { running: false, dailyPostTime: "12:00", defaultPrivacyStatus: "public" });
-      if (data.account) setAccount(data.account);
-      setQueue(data.queue || []);
-      setPublished(data.published || []);
-      setActivities(data.activities || []);
+  const loadOverview = useCallback(
+    async (forceRefresh = false) => {
+      try {
+        const suffix = forceRefresh ? "?refresh=1" : "";
+        const res = await fetch(`${apiBase}/overview${suffix}`, { headers: jsonHeaders() });
+        const data = await safeParseJson(res);
+        if (!res.ok) throw new Error(data.error || "Failed to load agent overview.");
+        setConfig(data.config || { running: false, dailyPostTime: "12:00", defaultPrivacyStatus: "public" });
+        if (data.account) setAccount(data.account);
+        setQueue(data.queue || []);
+        setPublished(data.published || []);
+        setActivities(data.activities || []);
 
-      const nextInputs = {};
-      (data.queue || []).forEach((item) => {
-        nextInputs[item._id] = String(item.queuePosition || "");
-      });
-      setPositionInputs(nextInputs);
+        const nextInputs = {};
+        (data.queue || []).forEach((item) => {
+          nextInputs[item._id] = String(item.queuePosition || "");
+        });
+        setPositionInputs(nextInputs);
+      } catch (err) {
+        notify(err.message, "error");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [apiBase]
+  );
+
+  const handleSyncInstagram = async () => {
+    setSyncingChannel(true);
+    try {
+      const res = await fetch(`${apiBase}/sync-account`, { method: "POST", headers: jsonHeaders() });
+      const data = await safeParseJson(res);
+      if (!res.ok || !data.success) throw new Error(data.error || "Instagram sync failed.");
+      if (data.account) setAccount(data.account);
+      notify("Instagram followers & account details refreshed.");
     } catch (err) {
       notify(err.message, "error");
     } finally {
-      setLoading(false);
+      setSyncingChannel(false);
     }
-  }, [apiBase]);
+  };
 
   useEffect(() => {
     loadOverview();
@@ -206,7 +243,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         headers: authOnlyHeaders(),
         body: fd,
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok || !data.success) throw new Error(data.error || "Merged upload failed.");
 
       setMergedClips([]);
@@ -287,7 +324,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         headers: authOnlyHeaders(),
         body: fd,
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok || !data.success) throw new Error(data.error || "Single upload failed.");
 
       setSingleClips([]);
@@ -319,7 +356,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         method: "POST",
         headers: jsonHeaders(),
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok || !data.success) throw new Error(data.error || "Failed to toggle scheduler.");
       notify(config.running ? "Daily auto-poster paused." : "Daily auto-poster started! Posts 1 queued item per day in order (#1 -> #2 -> #3...).");
       await loadOverview();
@@ -338,7 +375,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         headers: jsonHeaders(),
         body: JSON.stringify({ dailyPostTime: newTime }),
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok || !data.success) throw new Error(data.error || "Failed to save schedule time.");
       setConfig((p) => ({ ...p, dailyPostTime: newTime }));
       notify(`Daily auto-post time set to ${newTime} IST.`);
@@ -358,7 +395,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         headers: jsonHeaders(),
         body: JSON.stringify({ id, targetPosition: Number(targetPosition) }),
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok || !data.success) throw new Error(data.error || "Reorder failed.");
       await loadOverview();
       notify(`Moved to Queue #${targetPosition}.`);
@@ -376,7 +413,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         method: "POST",
         headers: jsonHeaders(),
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok || !data.success) throw new Error(data.error || "Publish failed.");
       notify("Published queued video immediately!");
       await loadOverview();
@@ -394,7 +431,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         method: "DELETE",
         headers: jsonHeaders(),
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok || !data.success) throw new Error(data.error || "Delete failed.");
       notify("Deleted item and compacted queue positions.");
       await loadOverview();
@@ -430,7 +467,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         headers: jsonHeaders(),
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok || !data.success) throw new Error(data.error || "Failed to update.");
       setEditItem(null);
       notify("Updated queued video.");
@@ -446,7 +483,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
   const handleConnectYouTube = async () => {
     try {
       const res = await fetch(`${apiBase}/oauth/url`, { headers: jsonHeaders() });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok || !data.url) throw new Error(data.error || "Failed to start OAuth.");
       window.location.href = data.url;
     } catch (err) {
@@ -458,7 +495,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     setSyncingChannel(true);
     try {
       const res = await fetch(`${apiBase}/sync-channel`, { method: "POST", headers: jsonHeaders() });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok) throw new Error(data.error || "Sync failed.");
       notify("YouTube channel synced.");
       await loadOverview();
@@ -525,8 +562,8 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         </Box>
 
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-          {isYT &&
-            (isConnected ? (
+          {isYT ? (
+            isConnected ? (
               <>
                 <Button
                   size="small"
@@ -536,7 +573,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                   onClick={handleSyncYouTube}
                   sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700 }}
                 >
-                  Sync Channel
+                  Sync Subscribers
                 </Button>
                 <Button
                   size="small"
@@ -558,11 +595,109 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
               >
                 Connect YouTube OAuth
               </Button>
-            ))}
-          <IconButton onClick={loadOverview} sx={{ border: "1px solid #e4e4e7", borderRadius: "10px" }}>
+            )
+          ) : (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={syncingChannel ? <CircularProgress size={14} /> : <SyncIcon />}
+              disabled={syncingChannel}
+              onClick={handleSyncInstagram}
+              sx={{ borderRadius: "10px", textTransform: "none", fontWeight: 700 }}
+            >
+              Sync Followers
+            </Button>
+          )}
+          <IconButton onClick={() => loadOverview(true)} sx={{ border: "1px solid #e4e4e7", borderRadius: "10px" }} title="Refresh Live Stats">
             <RefreshIcon />
           </IconButton>
         </Box>
+      </Box>
+
+      {/* ACCOUNT DETAILS: FOLLOWERS (INSTAGRAM) / SUBSCRIBERS (YOUTUBE) */}
+      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr", lg: "repeat(4, 1fr)" }, gap: 2, mb: 3 }}>
+        <Paper sx={{ ...cardStyle, p: 2.2, display: "flex", alignItems: "center", gap: 1.5 }}>
+          <Avatar
+            src={isYT ? config.channelProfile?.thumbnailUrl || undefined : account.profilePictureUrl || undefined}
+            sx={{ width: 46, height: 46, bgcolor: "#09090b", fontWeight: 800 }}
+          >
+            {isYT ? (config.channelProfile?.title || "Y")[0] : (account.username || "I")[0]?.toUpperCase()}
+          </Avatar>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontSize: "0.72rem", fontWeight: 800, color: "#71717a", textTransform: "uppercase" }}>
+              {isYT ? "YouTube Channel" : "Instagram Account"}
+            </Typography>
+            <Typography sx={{ ...headingStyle, fontSize: "1.02rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {isYT ? config.channelProfile?.title || "Not Linked Yet" : account.name || `@${account.username || "instagram"}`}
+            </Typography>
+            <Typography sx={{ fontSize: "0.76rem", color: "#52525b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {isYT
+                ? config.channelProfile?.handle || (isConnected ? "OAuth Linked" : "Click Connect YouTube OAuth")
+                : `@${account.username || "not_connected"}${account.biography ? ` · ${account.biography}` : ""}`}
+            </Typography>
+          </Box>
+        </Paper>
+
+        <Paper sx={{ ...cardStyle, p: 2.2 }}>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <Typography sx={{ fontSize: "0.72rem", fontWeight: 800, color: "#71717a", textTransform: "uppercase" }}>
+              {isYT ? "Subscribers" : "Followers"}
+            </Typography>
+            <PeopleAltOutlinedIcon sx={{ fontSize: 18, color: "#09090b" }} />
+          </Box>
+          <Typography sx={{ ...headingStyle, fontSize: "1.7rem", mt: 0.5 }}>
+            {isYT
+              ? config.channelProfile?.subscriberCount !== undefined && (isConnected || config.channelProfile?.channelId)
+                ? Number(config.channelProfile.subscriberCount).toLocaleString()
+                : "—"
+              : account.followers !== null && account.followers !== undefined
+              ? Number(account.followers).toLocaleString()
+              : "—"}
+          </Typography>
+          <Typography sx={{ fontSize: "0.76rem", color: "#71717a", mt: 0.2 }}>
+            {isYT
+              ? isConnected
+                ? "Live from YouTube Data API"
+                : "Connect OAuth for live count"
+              : account.connected
+              ? "Live from Instagram Graph API"
+              : account.message || "Configure Meta credentials"}
+          </Typography>
+        </Paper>
+
+        <Paper sx={{ ...cardStyle, p: 2.2 }}>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <Typography sx={{ fontSize: "0.72rem", fontWeight: 800, color: "#71717a", textTransform: "uppercase" }}>
+              {isYT ? "Channel Views & Videos" : "Following & Posts"}
+            </Typography>
+            <VisibilityIcon sx={{ fontSize: 18, color: "#09090b" }} />
+          </Box>
+          <Typography sx={{ ...headingStyle, fontSize: "1.45rem", mt: 0.5 }}>
+            {isYT
+              ? `${Number(config.channelProfile?.viewCount || 0).toLocaleString()} views`
+              : `${account.mediaCount !== null && account.mediaCount !== undefined ? Number(account.mediaCount).toLocaleString() : "—"} posts`}
+          </Typography>
+          <Typography sx={{ fontSize: "0.76rem", color: "#71717a", mt: 0.3 }}>
+            {isYT
+              ? `${Number(config.channelProfile?.videoCount || 0).toLocaleString()} total videos on channel`
+              : `${account.follows !== null && account.follows !== undefined ? Number(account.follows).toLocaleString() : "—"} following`}
+          </Typography>
+        </Paper>
+
+        <Paper sx={{ ...cardStyle, p: 2.2 }}>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <Typography sx={{ fontSize: "0.72rem", fontWeight: 800, color: "#71717a", textTransform: "uppercase" }}>
+              Queue &amp; Published
+            </Typography>
+            <QueueIcon sx={{ fontSize: 18, color: "#09090b" }} />
+          </Box>
+          <Typography sx={{ ...headingStyle, fontSize: "1.45rem", mt: 0.5 }}>
+            {queue.length} in Queue
+          </Typography>
+          <Typography sx={{ fontSize: "0.76rem", color: "#71717a", mt: 0.3 }}>
+            {published.filter((p) => p.status === "published").length} published · {config.running ? `Auto @ ${config.dailyPostTime || "12:00"} IST` : "Paused"}
+          </Typography>
+        </Paper>
       </Box>
 
       {/* DAILY AUTO-POSTER CONTROL BAR */}

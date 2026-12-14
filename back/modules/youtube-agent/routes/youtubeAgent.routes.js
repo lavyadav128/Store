@@ -75,9 +75,10 @@ youtubeOAuthCallbackRouter.get("/oauth/callback", async (req, res) => {
 
 router.use(auth, requireAdmin);
 
-router.get("/overview", async (_req, res) => {
+router.get("/overview", async (req, res) => {
   try {
-    const data = await getYouTubeOverviewPayload();
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const data = await getYouTubeOverviewPayload(forceRefresh);
     res.json({ success: true, ...data });
   } catch (err) {
     res.status(500).json({ error: err.message });

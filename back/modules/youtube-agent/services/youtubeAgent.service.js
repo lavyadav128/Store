@@ -246,9 +246,14 @@ export async function deleteYouTubeContentItem(id) {
   await normalizeQueuePositions(YouTubeContent);
 }
 
-export async function getYouTubeOverviewPayload() {
-  const [config, queue, recentPublished, activities] = await Promise.all([
-    getYouTubeConfig(),
+export async function getYouTubeOverviewPayload(forceRefresh = false) {
+  let config = await getYouTubeConfig();
+  if (config.oauthTokens?.refreshToken && (forceRefresh || !config.channelProfile?.channelId)) {
+    await syncChannelSnapshot().catch(() => {});
+    config = await getYouTubeConfig();
+  }
+
+  const [queue, recentPublished, activities] = await Promise.all([
     getQueuedItems(YouTubeContent),
     YouTubeContent.find({ status: { $in: ["published", "failed"] } })
       .sort({ publishedAt: -1, createdAt: -1 })
@@ -256,10 +261,6 @@ export async function getYouTubeOverviewPayload() {
       .lean(),
     YouTubeActivity.find().sort({ createdAt: -1 }).limit(25).lean(),
   ]);
-
-  if (config.oauthTokens?.refreshToken && !config.channelProfile?.channelId) {
-    await syncChannelSnapshot().catch(() => {});
-  }
 
   return {
     config: sanitizeYouTubeConfig(config),
