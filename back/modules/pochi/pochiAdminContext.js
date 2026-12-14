@@ -29,6 +29,7 @@ import Purchase from '../commerce/schema/purchase.model.js';
 import Doubt from '../doubts/schema/doubt.model.js';
 import { User } from '../auth/schema/user.model.js';
 import {
+  deleteInstagramContentItem,
   getAccountSnapshot as getInstagramSnapshot,
   getInstagramConfig,
   publishContent as publishInstagramContent,
@@ -38,6 +39,7 @@ import {
   stopInstagramAgent,
 } from '../instagram-agent/services/instagramAgent.service.js';
 import {
+  deleteYouTubeContentItem,
   getYouTubeConfig,
   publishYouTubeContent,
   sanitizeYouTubeConfig,
@@ -45,7 +47,7 @@ import {
   stopYouTubeAgent,
 } from '../youtube-agent/services/youtubeAgent.service.js';
 import { syncChannelSnapshot } from '../youtube-agent/services/youtubeApi.service.js';
-import { getNextQueuedItem, getQueuedItems } from '../../shared/services/queueManager.service.js';
+import { getNextQueuedItem, getQueuedItems, moveQueueItem } from '../../shared/services/queueManager.service.js';
 import { updatePolicy } from '../revenue-recovery/services/policyService.js';
 
 const ADMIN_SYSTEM_BLUEPRINT = `
@@ -58,8 +60,8 @@ PLATFORM ADMIN ARCHITECTURE (EDUPORTAL / NOTENOVA):
      * Displays @username, followers, following, post count, queue & published counts.
      * Header controls: 1-Click "Refresh Token" (exchanges/verifies non-expiring/60-day Meta USER Access Token into DB + .env), "Update Token" modal, "Sync Followers", Live Refresh.
      * Only 2 Upload Modes + Queue:
-       1) Multi-Clip Sequence Merger: stage N clips in #1->#N order -> lossless stream-copy / high-profile CRF 14 FFmpeg merge -> Publish Now or Add to Fixed Queue (as Reel or Instagram Story).
-       2) Single Clip Uploader: upload 1 clip (Publish Now or Add to Queue) or batch multi-select clips into Queue #1..#N.
+       1) Multi-Clip Sequence Merger: stage N clips in #1->#N order -> low-RAM async FFmpeg merge in 9:16 Vertical or 16:9 Landscape -> Publish Now or Add to Fixed Queue (as Reel or Instagram Story).
+       2) Single Clip Uploader: upload 1 clip (9:16 or 16:9, Publish Now or Add to Queue) or batch multi-select clips into Queue #1..#N.
      * Fixed-Position Daily Queue (#1, #2, #3...): Up/Down reorder, exact fixed position edit, Edit details, Post Now, Delete, Retry on failed history items.
      * Daily Auto-Poster: posts strictly 1 queued item per IST day at dailyPostTime (default 12:00 IST) in order (#1 Day 1, #2 Day 2...).
    - "YouTube Agent" (targetView: "youtube-agent"):
@@ -275,9 +277,11 @@ export async function getPochiAdminContext() {
         lastError: instaSafe.lastError || '',
         queueCount: instaQueue.length,
         queueList: instaQueue.slice(0, 10).map((qItem) => ({
+          id: String(qItem._id),
           position: qItem.queuePosition,
           title: qItem.topic || 'Reel',
           type: qItem.type,
+          aspectRatio: qItem.aspectRatio || '9:16',
           uploadType: qItem.uploadType,
           clipCount: qItem.clipCount || 1,
         })),
@@ -303,9 +307,11 @@ export async function getPochiAdminContext() {
         lastError: ytSafe.lastError || '',
         queueCount: ytQueue.length,
         queueList: ytQueue.slice(0, 10).map((qItem) => ({
+          id: String(qItem._id),
           position: qItem.queuePosition,
           title: qItem.title,
           format: qItem.format,
+          aspectRatio: qItem.aspectRatio || (qItem.format === 'long' ? '16:9' : '9:16'),
           uploadType: qItem.uploadType,
           clipCount: qItem.clipCount || 1,
         })),
@@ -488,8 +494,8 @@ export async function askPochi(query = '', adminUser, history = []) {
     }
   }
 
-  // Update Revenue Recovery Max Discount
-  const policyDiscountMatch = qLow.match(/(?:set|update|change)\s+policy\s+max\s+discount\s+to\s+(\d+)%/i);
+  // Update Revenue Recovery Max Discount / Max Retries / Auto-Approve Ceiling
+  const policyDiscountMatch = qLow.match(/(?:set|update|change)\s+(?:recovery\s+)?policy\s+max\s+discount\s+to\s+(\d+)\s*%?/i);
   if (policyDiscountMatch) {
     const val = Number(policyDiscountMatch[1]);
     await updatePolicy({ maxDiscountPercent: val });
@@ -498,6 +504,177 @@ export async function askPochi(query = '', adminUser, history = []) {
       visualReply: `Updated Revenue Recovery Policy: Max Discount set to **${val}%**.`,
       action: 'UPDATE_POLICY',
       targetView: 'revenue-recovery',
+    };
+  }
+  const policyRetriesMatch = qLow.match(/(?:set|update|change)\s+(?:recovery\s+)?policy\s+max\s+retries\s+to\s+(\d+)/i);
+  if (policyRetriesMatch) {
+    const val = Number(policyRetriesMatch[1]);
+    await updatePolicy({ maxRetries: val });
+    return {
+      voiceText: `Updated recovery policy max retries to ${val}.`,
+      visualReply: `Updated Revenue Recovery Policy: Max Retries set to **${val}**.`,
+      action: 'REFRESH_VIEW',
+      targetView: 'revenue-recovery',
+    };
+  }
+  const policyAutoApproveMatch = qLow.match(/(?:set|update|change)\s+(?:recovery\s+)?policy\s+auto\s+approve\s+(?:ceiling|limit|amount)?\s*(?:to\s*)?(?:₹|rs\.?|rupees\s*)?(\d+)/i);
+  if (policyAutoApproveMatch) {
+    const rupees = Number(policyAutoApproveMatch[1]);
+    await updatePolicy({ autoApproveMaxAmount: rupees * 100 });
+    return {
+      voiceText: `Updated recovery auto approve ceiling to ${rupees.toLocaleString('en-IN')} rupees.`,
+      visualReply: `Updated Revenue Recovery Policy: Auto-Approve Ceiling set to **₹${rupees.toLocaleString('en-IN')}**.`,
+      action: 'REFRESH_VIEW',
+      targetView: 'revenue-recovery',
+    };
+  }
+
+  // NoteBatch Controls (Price / Active toggle)
+  const notePriceMatch = qLow.match(/(?:set|update|change)\s+note\s*batch\s+(.+?)\s+price\s+to\s+(?:₹|rs\.?|rupees\s*)?(\d+)/i);
+  if (notePriceMatch) {
+    const nb = await NoteBatch.findOneAndUpdate(
+      { title: new RegExp(notePriceMatch[1].trim(), 'i') },
+      { price: Number(notePriceMatch[2]) },
+      { new: true }
+    );
+    if (nb) {
+      return {
+        voiceText: `Updated note batch ${nb.title} price to ${nb.price} rupees.`,
+        visualReply: `Updated Best Notes **${nb.title}** price to **₹${nb.price}**.`,
+        action: 'REFRESH_VIEW',
+        targetView: 'notes',
+      };
+    }
+  }
+  const noteToggleMatch = qLow.match(/(activate|enable|deactivate|disable)\s+note\s*batch\s+(.+)/i);
+  if (noteToggleMatch) {
+    const activeFlag = /activate|enable/i.test(noteToggleMatch[1]);
+    const nb = await NoteBatch.findOneAndUpdate(
+      { title: new RegExp(noteToggleMatch[2].trim(), 'i') },
+      { isActive: activeFlag },
+      { new: true }
+    );
+    if (nb) {
+      return {
+        voiceText: `${nb.title} is now ${activeFlag ? 'active' : 'inactive'}.`,
+        visualReply: `Best Notes **${nb.title}** set to **${activeFlag ? 'Active' : 'Inactive'}**.`,
+        action: 'REFRESH_VIEW',
+        targetView: 'notes',
+      };
+    }
+  }
+
+  // File Manager & Ultimate Dreams Control (Delete Resource by title)
+  const delResMatch = q.match(/(?:delete|remove)\s+(?:the\s+)?(?:file|resource|dream\s*video|note\s*file)\s+(.+)/i);
+  if (delResMatch) {
+    const deletedRes = await Resource.findOneAndDelete({ title: new RegExp(delResMatch[1].trim(), 'i') });
+    if (deletedRes) {
+      return {
+        voiceText: `Deleted ${deletedRes.title} from ${deletedRes.category}.`,
+        visualReply: `Deleted resource **${deletedRes.title}** (${deletedRes.category}).`,
+        action: 'REFRESH_VIEW',
+        targetView: deletedRes.category === 'videos' ? 'dreams' : 'files',
+      };
+    }
+  }
+
+  // Client Lead & Project Status Control
+  const leadStatusMatch = qLow.match(/(?:mark|set|update)\s+lead\s+(.+?)\s+(?:status\s+)?(?:as|to)\s+(new|reviewing|approved|declined|converted)/i);
+  if (leadStatusMatch) {
+    const lead = await ClientLead.findOneAndUpdate(
+      { $or: [{ businessName: new RegExp(leadStatusMatch[1].trim(), 'i') }, { contactName: new RegExp(leadStatusMatch[1].trim(), 'i') }] },
+      { status: leadStatusMatch[2].toLowerCase() },
+      { new: true }
+    );
+    if (lead) {
+      return {
+        voiceText: `Marked client lead ${lead.businessName} as ${lead.status}.`,
+        visualReply: `Updated Lead **${lead.businessName}** status to **${lead.status}**.`,
+        action: 'REFRESH_VIEW',
+        targetView: 'client-agent',
+      };
+    }
+  }
+  const projStatusMatch = qLow.match(/(?:mark|set|update)\s+project\s+(.+?)\s+(?:status\s+)?(?:as|to)\s+(pending_admin_approval|approved|in_progress|awaiting_delivery_review|delivery_approved|payment_requested|paid|delivered|declined)/i);
+  if (projStatusMatch) {
+    const proj = await ClientProject.findOneAndUpdate(
+      { $or: [{ title: new RegExp(projStatusMatch[1].trim(), 'i') }, { projectCode: new RegExp(projStatusMatch[1].trim(), 'i') }] },
+      { status: projStatusMatch[2].toLowerCase() },
+      { new: true }
+    );
+    if (proj) {
+      return {
+        voiceText: `Updated project ${proj.title} status to ${proj.status}.`,
+        visualReply: `Updated Project **${proj.title}** to **${proj.status}**.`,
+        action: 'REFRESH_VIEW',
+        targetView: 'client-agent',
+      };
+    }
+  }
+
+  // Instagram & YouTube Queue Move / Delete / Privacy Controls
+  const igMoveMatch = qLow.match(/move\s+(?:instagram|insta)\s+queue\s+#?(\d+)\s+to\s+#?(\d+)/i);
+  if (igMoveMatch) {
+    const item = await InstagramContent.findOne({ queuePosition: Number(igMoveMatch[1]), status: { $in: ['ready', 'scheduled', 'draft', 'failed'] } });
+    if (item) {
+      await moveQueueItem(InstagramContent, item._id, Number(igMoveMatch[2]));
+      return {
+        voiceText: `Moved ${item.topic} to Instagram queue position ${igMoveMatch[2]}.`,
+        visualReply: `Moved **${item.topic}** to Instagram Queue #${igMoveMatch[2]}.`,
+        action: 'REFRESH_VIEW',
+        targetView: 'instagram-agent',
+      };
+    }
+  }
+  const igDeleteMatch = qLow.match(/(?:delete|remove)\s+(?:instagram|insta)\s+queue\s+#?(\d+)/i);
+  if (igDeleteMatch) {
+    const item = await InstagramContent.findOne({ queuePosition: Number(igDeleteMatch[1]), status: { $in: ['ready', 'scheduled', 'draft', 'failed'] } });
+    if (item) {
+      await deleteInstagramContentItem(String(item._id));
+      return {
+        voiceText: `Deleted Instagram queue number ${igDeleteMatch[1]}.`,
+        visualReply: `Removed **${item.topic}** from Instagram Queue.`,
+        action: 'REFRESH_VIEW',
+        targetView: 'instagram-agent',
+      };
+    }
+  }
+  const ytMoveMatch = qLow.match(/move\s+(?:youtube|yt)\s+queue\s+#?(\d+)\s+to\s+#?(\d+)/i);
+  if (ytMoveMatch) {
+    const item = await YouTubeContent.findOne({ queuePosition: Number(ytMoveMatch[1]), status: { $in: ['ready', 'scheduled', 'idea', 'scripted', 'failed'] } });
+    if (item) {
+      await moveQueueItem(YouTubeContent, item._id, Number(ytMoveMatch[2]));
+      return {
+        voiceText: `Moved ${item.title} to YouTube queue position ${ytMoveMatch[2]}.`,
+        visualReply: `Moved **${item.title}** to YouTube Queue #${ytMoveMatch[2]}.`,
+        action: 'REFRESH_VIEW',
+        targetView: 'youtube-agent',
+      };
+    }
+  }
+  const ytDeleteMatch = qLow.match(/(?:delete|remove)\s+(?:youtube|yt)\s+queue\s+#?(\d+)/i);
+  if (ytDeleteMatch) {
+    const item = await YouTubeContent.findOne({ queuePosition: Number(ytDeleteMatch[1]), status: { $in: ['ready', 'scheduled', 'idea', 'scripted', 'failed'] } });
+    if (item) {
+      await deleteYouTubeContentItem(String(item._id));
+      return {
+        voiceText: `Deleted YouTube queue number ${ytDeleteMatch[1]}.`,
+        visualReply: `Removed **${item.title}** from YouTube Queue.`,
+        action: 'REFRESH_VIEW',
+        targetView: 'youtube-agent',
+      };
+    }
+  }
+  const ytPrivacyMatch = qLow.match(/(?:set|change)\s+(?:default\s+)?(?:youtube|yt)\s+privacy\s+(?:to\s+)?(public|unlisted|private)/i);
+  if (ytPrivacyMatch) {
+    const cfg = await getYouTubeConfig();
+    cfg.defaultPrivacyStatus = ytPrivacyMatch[1].toLowerCase();
+    await cfg.save();
+    return {
+      voiceText: `YouTube default privacy is now ${cfg.defaultPrivacyStatus}.`,
+      visualReply: `YouTube default privacy set to **${cfg.defaultPrivacyStatus}**.`,
+      action: 'REFRESH_VIEW',
+      targetView: 'youtube-agent',
     };
   }
 
@@ -800,24 +977,108 @@ ${JSON.stringify(context)}
 
 DIRECTIVE RULES:
 1. Answer ANY question accurately using exact live numbers, names, titles, errors, positions, prices, or workflows from the LIVE SNAPSHOT above. NEVER invent counts or statuses not present in the snapshot; if something is 0 or not yet configured, state it plainly.
-2. You can give short, natural spoken summaries in "voiceText" (1-3 sentences, no markdown symbols or raw URLs) AND detailed crisp markdown bullets in "visualReply" (so the Admin gets every exact figure visually AND clean voice playback).
+2. You speak aloud like Apple iPhone Siri: "voiceText" MUST be crisp, natural spoken sentences (1-3 clear sentences with exact figures, NO markdown asterisks/backticks/bullets/emojis or raw URLs). Keep "visualReply" clean and concise too.
 3. Support natural Hindi/Hinglish or English depending on how the Admin asks.
 4. Set "action" cleanly:
    - "NAVIGATE_VIEW" with exact "targetView" ("admin", "files", "instagram-agent", "youtube-agent", "client-agent", "dreams", "batches", "notes", "revenue-recovery") ONLY when the user wants to open/visit a page.
    - "SHOW_3D_MODEL" with "model3d": { "title": "...", "query": "..." } for 3D visual requests.
    - Otherwise "NONE" with "targetView": null.
-5. Output ONLY valid JSON:
+5. If the Admin asks in natural English/Hinglish to MODIFY or TRIGGER an Admin control that wasn't already matched, set "controlCommand":
+   - { "type": "START_INSTAGRAM" | "STOP_INSTAGRAM" | "REFRESH_INSTAGRAM_TOKEN" | "SYNC_INSTAGRAM_FOLLOWERS" | "PUBLISH_NEXT_INSTAGRAM" | "START_YOUTUBE" | "STOP_YOUTUBE" | "SYNC_YOUTUBE_SUBSCRIBERS" | "PUBLISH_NEXT_YOUTUBE" }
+   - OR { "type": "SET_INSTAGRAM_TIME" | "SET_YOUTUBE_TIME", "value": "HH:MM" }
+   - OR { "type": "SET_YOUTUBE_PRIVACY", "value": "public"|"unlisted"|"private" }
+   - OR { "type": "UPDATE_POLICY", "maxDiscountPercent"?: number, "maxRetries"?: number, "autoApproveMaxRupees"?: number }
+   - OR null if read-only query.
+6. Output ONLY valid JSON:
 {
-  "voiceText": "Crisp spoken summary for text-to-speech.",
-  "visualReply": "Accurate markdown response with exact figures and details.",
+  "voiceText": "Crisp spoken Siri response for text-to-speech.",
+  "visualReply": "Clean response with exact figures.",
   "action": "NONE" | "NAVIGATE_VIEW" | "SHOW_3D_MODEL",
   "targetView": null | "admin" | "files" | "instagram-agent" | "youtube-agent" | "client-agent" | "dreams" | "batches" | "notes" | "revenue-recovery",
-  "model3d": null | { "title": "string", "query": "string" }
+  "model3d": null | { "title": "string", "query": "string" },
+  "controlCommand": null | { "type": "string", "value": "string" }
 }`;
+
+  async function finalizeWithControlCommand(reply) {
+    const cmd = reply?.controlCommand;
+    if (!cmd || !cmd.type) return reply;
+    try {
+      switch (cmd.type) {
+        case 'START_INSTAGRAM':
+          await startInstagramAgent();
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'instagram-agent' };
+        case 'STOP_INSTAGRAM':
+          await stopInstagramAgent();
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'instagram-agent' };
+        case 'REFRESH_INSTAGRAM_TOKEN':
+          await refreshAndSaveMetaToken();
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'instagram-agent' };
+        case 'SYNC_INSTAGRAM_FOLLOWERS':
+          await getInstagramSnapshot(true);
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'instagram-agent' };
+        case 'SET_INSTAGRAM_TIME':
+          if (/^\d{1,2}:\d{2}$/.test(String(cmd.value || ''))) {
+            const cfg = await getInstagramConfig();
+            cfg.dailyPostTime = String(cmd.value).padStart(5, '0');
+            await cfg.save();
+          }
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'instagram-agent' };
+        case 'PUBLISH_NEXT_INSTAGRAM': {
+          const nextIg = await getNextQueuedItem(InstagramContent);
+          if (nextIg) await publishInstagramContent(nextIg);
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'instagram-agent' };
+        }
+        case 'START_YOUTUBE':
+          await startYouTubeAgent();
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'youtube-agent' };
+        case 'STOP_YOUTUBE':
+          await stopYouTubeAgent();
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'youtube-agent' };
+        case 'SYNC_YOUTUBE_SUBSCRIBERS':
+          await syncChannelSnapshot();
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'youtube-agent' };
+        case 'SET_YOUTUBE_TIME':
+          if (/^\d{1,2}:\d{2}$/.test(String(cmd.value || ''))) {
+            const cfg = await getYouTubeConfig();
+            cfg.dailyPostTime = String(cmd.value).padStart(5, '0');
+            await cfg.save();
+          }
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'youtube-agent' };
+        case 'SET_YOUTUBE_PRIVACY':
+          if (['public', 'unlisted', 'private'].includes(String(cmd.value || '').toLowerCase())) {
+            const cfg = await getYouTubeConfig();
+            cfg.defaultPrivacyStatus = String(cmd.value).toLowerCase();
+            await cfg.save();
+          }
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'youtube-agent' };
+        case 'PUBLISH_NEXT_YOUTUBE': {
+          const nextYt = await getNextQueuedItem(YouTubeContent);
+          if (nextYt) await publishYouTubeContent(nextYt);
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'youtube-agent' };
+        }
+        case 'UPDATE_POLICY': {
+          const upd = {};
+          if (cmd.maxDiscountPercent !== undefined) upd.maxDiscountPercent = Number(cmd.maxDiscountPercent);
+          if (cmd.maxRetries !== undefined) upd.maxRetries = Number(cmd.maxRetries);
+          if (cmd.autoApproveMaxRupees !== undefined) upd.autoApproveMaxAmount = Number(cmd.autoApproveMaxRupees) * 100;
+          if (Object.keys(upd).length) await updatePolicy(upd);
+          return { ...reply, action: 'REFRESH_VIEW', targetView: 'revenue-recovery' };
+        }
+        default:
+          return reply;
+      }
+    } catch (cmdErr) {
+      return {
+        ...reply,
+        voiceText: `Could not complete action: ${cmdErr.message}`,
+        visualReply: `Action error: ${cmdErr.message}`,
+      };
+    }
+  }
 
   // 1. Primary: Google Gemini / Antigravity Live API
   const geminiReply = await askGeminiWithContext(systemPrompt, history, q);
-  if (geminiReply) return geminiReply;
+  if (geminiReply) return finalizeWithControlCommand(geminiReply);
 
   // 2. Secondary: Groq
   const messages = [
