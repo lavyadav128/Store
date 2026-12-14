@@ -247,6 +247,18 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     if (mergedInputRef.current) mergedInputRef.current.value = "";
   };
 
+  const ensureBackendAwake = async () => {
+    const deadline = Date.now() + 75 * 1000;
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetch(`${server}/health`, { cache: "no-store" });
+        if (res.ok) return true;
+      } catch (_) {}
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+    throw new Error("Backend server is waking up on Render. Please wait a few seconds and click Merge again.");
+  };
+
   const handleSubmitMerged = async (mode) => {
     if (!mergedClips.length) {
       notify("Select 2 or more clips (in sequence) to merge.", "error");
@@ -254,6 +266,8 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     }
     setSubmittingMerged(true);
     try {
+      await ensureBackendAwake();
+
       const fd = new FormData();
       mergedClips.forEach((c) => fd.append("clips", c.file));
       fd.append("title", mergedTitle.trim() || "Merged Story Video");
@@ -272,11 +286,27 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         fd.append("queuePosition", String(mergedQueuePos));
       }
 
-      const res = await fetch(`${apiBase}/upload-merged`, {
-        method: "POST",
-        headers: authOnlyHeaders(),
-        body: fd,
-      });
+      let res;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          res = await fetch(`${apiBase}/upload-merged`, {
+            method: "POST",
+            headers: authOnlyHeaders(),
+            body: fd,
+          });
+          if (res.status >= 502 && res.status <= 504 && attempt === 0) {
+            await ensureBackendAwake();
+            continue;
+          }
+          break;
+        } catch (uploadErr) {
+          if (attempt === 0) {
+            await ensureBackendAwake();
+            continue;
+          }
+          throw uploadErr;
+        }
+      }
       let data = await safeParseJson(res);
       if (!res.ok || !data.success) throw new Error(data.error || "Merged upload failed.");
 
