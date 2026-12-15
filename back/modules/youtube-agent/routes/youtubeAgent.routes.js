@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import express from "express";
+import multer from "multer";
 import auth from "../../auth/authh.js";
 import requireAdmin from "../../../shared/middleware/requireAdmin.js";
 import YouTubeContent from "../schema/YouTubeContent.model.js";
@@ -256,53 +257,102 @@ async function cleanupStagedUploadDirs(entries = []) {
   );
 }
 
+async function saveValidatedYouTubeChunk(rawUploadId, rawChunkIndex, rawTotalChunks, buffer) {
+  const uploadId = sanitizeStageUploadId(rawUploadId);
+  const chunkIndex = Number(rawChunkIndex);
+  const totalChunks = Number(rawTotalChunks);
+
+  if (!uploadId) {
+    const err = new Error("Invalid upload session ID.");
+    err.statusCode = 400;
+    throw err;
+  }
+  if (
+    !Number.isInteger(chunkIndex) ||
+    !Number.isInteger(totalChunks) ||
+    chunkIndex < 0 ||
+    totalChunks < 1 ||
+    chunkIndex >= totalChunks ||
+    totalChunks > 2000
+  ) {
+    const err = new Error("Invalid chunk index or total chunk count.");
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    const err = new Error("Empty video chunk received.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (chunkIndex === 0) {
+    pruneOldYouTubeStageDirs().catch(() => {});
+  }
+
+  const stageDir = getStageDirForId(uploadId);
+  await fs.promises.mkdir(stageDir, { recursive: true });
+  const partPath = path.join(stageDir, `part_${String(chunkIndex).padStart(5, "0")}.bin`);
+  await fs.promises.writeFile(partPath, buffer);
+
+  return {
+    success: true,
+    uploadId,
+    chunkIndex,
+    totalChunks,
+    bytes: buffer.length,
+  };
+}
+
+const chunkFormUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+}).single("chunk");
+
 /**
- * Resilient YouTube-only binary micro-chunk receiver (allows 768 KB chunks on weak mobile cellular connections).
+ * Resilient YouTube-only binary micro-chunk receiver.
  */
 router.post(
   "/upload-chunk",
   express.raw({ type: "application/octet-stream", limit: "2mb" }),
   async (req, res) => {
     try {
-      const uploadId = sanitizeStageUploadId(req.query.uploadId);
-      const chunkIndex = Number(req.query.chunkIndex);
-      const totalChunks = Number(req.query.totalChunks);
-
-      if (!uploadId) {
-        return res.status(400).json({ error: "Invalid upload session ID." });
-      }
-      if (
-        !Number.isInteger(chunkIndex) ||
-        !Number.isInteger(totalChunks) ||
-        chunkIndex < 0 ||
-        totalChunks < 1 ||
-        chunkIndex >= totalChunks ||
-        totalChunks > 2000
-      ) {
-        return res.status(400).json({ error: "Invalid chunk index or total chunk count." });
-      }
-      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-        return res.status(400).json({ error: "Empty video chunk received." });
-      }
-
-      if (chunkIndex === 0) {
-        pruneOldYouTubeStageDirs().catch(() => {});
-      }
-
-      const stageDir = getStageDirForId(uploadId);
-      await fs.promises.mkdir(stageDir, { recursive: true });
-      const partPath = path.join(stageDir, `part_${String(chunkIndex).padStart(5, "0")}.bin`);
-      await fs.promises.writeFile(partPath, req.body);
-
-      return res.json({
-        success: true,
-        uploadId,
-        chunkIndex,
-        totalChunks,
-        bytes: req.body.length,
-      });
+      const result = await saveValidatedYouTubeChunk(
+        req.query.uploadId,
+        req.query.chunkIndex,
+        req.query.totalChunks,
+        req.body
+      );
+      return res.json(result);
     } catch (err) {
-      return res.status(500).json({ error: err.message || "Failed saving video chunk." });
+      return res.status(err.statusCode || 500).json({ error: err.message || "Failed saving video chunk." });
+    }
+  }
+);
+
+/**
+ * Standard FormData micro-chunk receiver (avoids mobile proxy/carrier drops on raw octet-stream).
+ */
+router.post(
+  "/upload-chunk-form",
+  (req, res, next) => {
+    chunkFormUpload(req, res, (err) => {
+      if (err) {
+        return res.status(400).json({ error: err.message || "Chunk upload error." });
+      }
+      return next();
+    });
+  },
+  async (req, res) => {
+    try {
+      const result = await saveValidatedYouTubeChunk(
+        req.query.uploadId || req.body?.uploadId,
+        req.query.chunkIndex ?? req.body?.chunkIndex,
+        req.query.totalChunks || req.body?.totalChunks,
+        req.file?.buffer
+      );
+      return res.json(result);
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ error: err.message || "Failed saving video chunk." });
     }
   }
 );
