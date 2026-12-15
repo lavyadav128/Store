@@ -231,31 +231,55 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     });
   };
 
+  // Materialize Android/iOS gallery File handles into in-memory Blobs immediately on selection
+  // so mobile Chrome/Safari never throws net::ERR_UPLOAD_FILE_CHANGED later during upload.
+  const materializeMobileFiles = async (fileList) => {
+    const rawFiles = Array.from(fileList || []).filter((f) => f && f.size > 0);
+    const out = [];
+    for (let i = 0; i < rawFiles.length; i += 1) {
+      const f = rawFiles[i];
+      let safeBlob = f;
+      if (f.size <= 95 * 1024 * 1024) {
+        try {
+          const buf = await f.arrayBuffer();
+          safeBlob = new Blob([buf], { type: f.type || "video/mp4" });
+        } catch (_) {
+          safeBlob = f;
+        }
+      }
+      const name = f.name || `Clip_${Date.now()}_${i + 1}.mp4`;
+      out.push({
+        id: `${Date.now()}_${i}_${name}_${Math.random().toString(36).slice(2, 6)}`,
+        file: safeBlob,
+        name,
+        title: name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 95),
+        size: safeBlob.size || f.size,
+      });
+    }
+    return out;
+  };
+
   // ── MERGED CLIPS HANDLERS ──
-  const handleSelectMergedClips = (e) => {
-    const files = Array.from(e.target.files || []).filter((f) => f && f.size > 0);
-    if (!files.length) return;
-    setMergedClips((prev) => [
-      ...prev,
-      ...files.map((file, i) => ({
-        id: `${Date.now()}_${prev.length + i}_${file.name}`,
-        file,
-        name: file.name || `Clip ${prev.length + i + 1}.mp4`,
-        size: file.size,
-      })),
-    ]);
+  const handleSelectMergedClips = async (e) => {
+    const prepared = await materializeMobileFiles(e.target.files);
+    if (!prepared.length) return;
+    setMergedClips((prev) => [...prev, ...prepared]);
   };
 
   const ensureBackendAwake = async () => {
     const deadline = Date.now() + 75 * 1000;
+    let lastErr = "";
     while (Date.now() < deadline) {
       try {
         const res = await fetch(`${server}/health`, { cache: "no-store" });
         if (res.ok) return true;
-      } catch (_) {}
+        lastErr = `HTTP ${res.status}`;
+      } catch (e) {
+        lastErr = e?.message || "Network error";
+      }
       await new Promise((r) => setTimeout(r, 3000));
     }
-    throw new Error("Backend server is waking up on Render. Please wait a few seconds and retry.");
+    throw new Error(`Backend server unavailable (${lastErr}). Please retry in a few seconds.`);
   };
 
   const pollBackgroundJob = async (jobId) => {
@@ -284,7 +308,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         }
         transientErrors += 1;
         if (transientErrors >= 6) {
-          throw new Error(pollErr.message || "Lost connection while checking processing progress.");
+          throw new Error(`[Status Poll] ${pollErr.message || "Lost connection while checking progress."}`);
         }
       }
     }
@@ -295,7 +319,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     const signRes = await fetch(`${apiBase}/cloudinary-sign`, { headers: jsonHeaders() });
     const sig = await safeParseJson(signRes);
     if (!signRes.ok || !sig.signature) {
-      throw new Error(sig.error || "Could not prepare direct mobile video upload.");
+      throw new Error(sig.error || "Could not prepare direct video upload.");
     }
     const urls = [];
     for (let i = 0; i < clips.length; i += 1) {
@@ -304,7 +328,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         throw new Error(`Clip "${c.name}" is ${(c.size / (1024 * 1024)).toFixed(0)} MB (max 98 MB per clip on cloud upload). Trim or split it slightly smaller.`);
       }
       const cfd = new FormData();
-      cfd.append("file", c.file);
+      cfd.append("file", c.file, c.name || `clip_${i + 1}.mp4`);
       cfd.append("api_key", sig.apiKey);
       cfd.append("timestamp", String(sig.timestamp));
       cfd.append("signature", sig.signature);
@@ -337,7 +361,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
           await ensureBackendAwake();
           continue;
         }
-        throw uploadErr;
+        throw new Error(`[Backend Submit] ${uploadErr?.message || "Failed to reach server"}`);
       }
     }
     let data = await safeParseJson(res);
@@ -348,6 +372,19 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     return data;
   };
 
+  const stageOrPrepareClips = async (clips) => {
+    if (!clips.length) return null;
+    const totalBytes = clips.reduce((acc, c) => acc + (Number(c.size) || 0), 0);
+    try {
+      return await stageClipsDirectToCloudinary(clips);
+    } catch (stageErr) {
+      if (totalBytes > 45 * 1024 * 1024) {
+        throw new Error(`[Direct Upload] ${stageErr?.message || "Clip upload failed"}`);
+      }
+      return null;
+    }
+  };
+
   const handleSubmitMerged = async (mode) => {
     if (!mergedClips.length) {
       notify("Select 2 or more clips (in sequence) to merge.", "error");
@@ -356,22 +393,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     setSubmittingMerged(true);
     try {
       await ensureBackendAwake();
-
-      const totalBytes = mergedClips.reduce((acc, c) => acc + (Number(c.size) || 0), 0);
-      const shouldStageDirect =
-        totalBytes > 35 * 1024 * 1024 || mergedClips.some((c) => (Number(c.size) || 0) > 25 * 1024 * 1024);
-
-      let stagedClipUrls = null;
-      if (shouldStageDirect) {
-        try {
-          stagedClipUrls = await stageClipsDirectToCloudinary(mergedClips);
-        } catch (stageErr) {
-          if (totalBytes > 90 * 1024 * 1024) {
-            throw stageErr;
-          }
-          stagedClipUrls = null;
-        }
-      }
+      const stagedClipUrls = await stageOrPrepareClips(mergedClips);
 
       const data = await postAgentWithRetry(`${apiBase}/upload-merged`, () => {
         if (stagedClipUrls) {
@@ -444,21 +466,12 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
   };
 
   // ── SINGLE / BATCH CLIPS HANDLERS ──
-  const handleSelectSingleClips = (e) => {
-    const files = Array.from(e.target.files || []).filter((f) => f && f.size > 0);
-    if (!files.length) return;
-    setSingleClips((prev) => [
-      ...prev,
-      ...files.map((file, i) => ({
-        id: `${Date.now()}_${prev.length + i}_${file.name}`,
-        file,
-        name: file.name || `Clip ${prev.length + i + 1}.mp4`,
-        title: (file.name || `Clip ${prev.length + i + 1}`).replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 95),
-        size: file.size,
-      })),
-    ]);
-    if (files.length === 1 && !singleTitle.trim()) {
-      setSingleTitle((files[0].name || "Single Video").replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 95));
+  const handleSelectSingleClips = async (e) => {
+    const prepared = await materializeMobileFiles(e.target.files);
+    if (!prepared.length) return;
+    setSingleClips((prev) => [...prev, ...prepared]);
+    if (prepared.length === 1 && !singleTitle.trim()) {
+      setSingleTitle(prepared[0].title || "Single Video");
     }
   };
 
@@ -475,23 +488,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     setSubmittingSingle(true);
     try {
       await ensureBackendAwake();
-
-      const totalBytes = singleClips.reduce((acc, c) => acc + (Number(c.size) || 0), 0);
-      const shouldStageDirect =
-        singleClips.length > 0 &&
-        (totalBytes > 35 * 1024 * 1024 || singleClips.some((c) => (Number(c.size) || 0) > 25 * 1024 * 1024));
-
-      let stagedClipUrls = null;
-      if (shouldStageDirect) {
-        try {
-          stagedClipUrls = await stageClipsDirectToCloudinary(singleClips);
-        } catch (stageErr) {
-          if (totalBytes > 90 * 1024 * 1024) {
-            throw stageErr;
-          }
-          stagedClipUrls = null;
-        }
-      }
+      const stagedClipUrls = await stageOrPrepareClips(singleClips);
 
       const data = await postAgentWithRetry(`${apiBase}/upload-single`, () => {
         if (stagedClipUrls) {
