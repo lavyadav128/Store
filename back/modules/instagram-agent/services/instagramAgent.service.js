@@ -499,6 +499,7 @@ export async function publishContent(content) {
 
 export async function createOrPublishInstagramUpload({
   filePaths = [],
+  clipUrls = [],
   videoUrl = '',
   title = '',
   caption = '',
@@ -510,14 +511,20 @@ export async function createOrPublishInstagramUpload({
   queuePosition = null,
 }) {
   const files = (filePaths || []).filter(Boolean);
+  const remoteClips = (clipUrls || []).filter((u) => /^https?:\/\//i.test(String(u || '')));
   let assetUrl = String(videoUrl || '').trim();
-  let clipCount = files.length || 1;
+  let clipCount = files.length || remoteClips.length || 1;
   const normalizedAspectRatio = aspectRatio === '16:9' ? '16:9' : '9:16';
 
   try {
-    if (files.length > 1 || (uploadType === 'merged_story' && files.length >= 1)) {
+    if (
+      files.length > 1 ||
+      remoteClips.length > 1 ||
+      (uploadType === 'merged_story' && (files.length >= 1 || remoteClips.length >= 1))
+    ) {
       const merged = await mergeClipsInSequence({
         filePaths: files,
+        clipUrls: remoteClips,
         aspectRatio: normalizedAspectRatio,
         folder: 'instagram-agent/merged',
       });
@@ -526,6 +533,9 @@ export async function createOrPublishInstagramUpload({
     } else if (files.length === 1) {
       const up = await uploadVideoFileToCloudinary(files[0], 'instagram-agent/singles');
       assetUrl = up.videoUrl;
+      clipCount = 1;
+    } else if (remoteClips.length === 1 && !assetUrl) {
+      assetUrl = remoteClips[0];
       clipCount = 1;
     }
   } finally {

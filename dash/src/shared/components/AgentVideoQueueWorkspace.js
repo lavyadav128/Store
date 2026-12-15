@@ -233,18 +233,17 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
 
   // ── MERGED CLIPS HANDLERS ──
   const handleSelectMergedClips = (e) => {
-    const files = Array.from(e.target.files || []);
+    const files = Array.from(e.target.files || []).filter((f) => f && f.size > 0);
     if (!files.length) return;
     setMergedClips((prev) => [
       ...prev,
       ...files.map((file, i) => ({
         id: `${Date.now()}_${prev.length + i}_${file.name}`,
         file,
-        name: file.name,
+        name: file.name || `Clip ${prev.length + i + 1}.mp4`,
         size: file.size,
       })),
     ]);
-    if (mergedInputRef.current) mergedInputRef.current.value = "";
   };
 
   const ensureBackendAwake = async () => {
@@ -256,7 +255,97 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       } catch (_) {}
       await new Promise((r) => setTimeout(r, 3000));
     }
-    throw new Error("Backend server is waking up on Render. Please wait a few seconds and click Merge again.");
+    throw new Error("Backend server is waking up on Render. Please wait a few seconds and retry.");
+  };
+
+  const pollBackgroundJob = async (jobId) => {
+    const deadline = Date.now() + 10 * 60 * 1000;
+    let transientErrors = 0;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 2000));
+      try {
+        const pollRes = await fetch(`${apiBase}/merge-jobs/${jobId}`, {
+          headers: jsonHeaders(),
+        });
+        const pollData = await safeParseJson(pollRes);
+        transientErrors = 0;
+        if (pollRes.status === 404) {
+          throw new Error(pollData.error || "Job expired before completion.");
+        }
+        if (pollData.status === "completed") {
+          return pollData;
+        }
+        if (pollData.status === "failed" || !pollRes.ok) {
+          throw new Error(pollData.error || "Video processing failed on server.");
+        }
+      } catch (pollErr) {
+        if (pollErr.message && !/failed to fetch|network|http 50[234]/i.test(pollErr.message)) {
+          throw pollErr;
+        }
+        transientErrors += 1;
+        if (transientErrors >= 6) {
+          throw new Error(pollErr.message || "Lost connection while checking processing progress.");
+        }
+      }
+    }
+    throw new Error("Processing is taking longer than expected. Refresh in a minute to check your queue.");
+  };
+
+  const stageClipsDirectToCloudinary = async (clips) => {
+    const signRes = await fetch(`${apiBase}/cloudinary-sign`, { headers: jsonHeaders() });
+    const sig = await safeParseJson(signRes);
+    if (!signRes.ok || !sig.signature) {
+      throw new Error(sig.error || "Could not prepare direct mobile video upload.");
+    }
+    const urls = [];
+    for (let i = 0; i < clips.length; i += 1) {
+      const c = clips[i];
+      if (c.size > 98 * 1024 * 1024) {
+        throw new Error(`Clip "${c.name}" is ${(c.size / (1024 * 1024)).toFixed(0)} MB (max 98 MB per clip on cloud upload). Trim or split it slightly smaller.`);
+      }
+      const cfd = new FormData();
+      cfd.append("file", c.file);
+      cfd.append("api_key", sig.apiKey);
+      cfd.append("timestamp", String(sig.timestamp));
+      cfd.append("signature", sig.signature);
+      cfd.append("folder", sig.folder);
+      const upRes = await fetch(`https://api.cloudinary.com/v1_1/${sig.cloudName}/video/upload`, {
+        method: "POST",
+        body: cfd,
+      });
+      const upData = await safeParseJson(upRes);
+      if (!upRes.ok || !upData.secure_url) {
+        throw new Error(upData?.error?.message || `Failed uploading clip #${i + 1}.`);
+      }
+      urls.push(upData.secure_url);
+    }
+    return urls;
+  };
+
+  const postAgentWithRetry = async (url, buildInit) => {
+    let res;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        res = await fetch(url, buildInit());
+        if (res.status >= 502 && res.status <= 504 && attempt === 0) {
+          await ensureBackendAwake();
+          continue;
+        }
+        break;
+      } catch (uploadErr) {
+        if (attempt === 0) {
+          await ensureBackendAwake();
+          continue;
+        }
+        throw uploadErr;
+      }
+    }
+    let data = await safeParseJson(res);
+    if (!res.ok || !data.success) throw new Error(data.error || "Request failed.");
+    if (data.async && data.jobId) {
+      data = await pollBackgroundJob(data.jobId);
+    }
+    return data;
   };
 
   const handleSubmitMerged = async (mode) => {
@@ -268,86 +357,73 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     try {
       await ensureBackendAwake();
 
-      const fd = new FormData();
-      mergedClips.forEach((c) => fd.append("clips", c.file));
-      fd.append("title", mergedTitle.trim() || "Merged Story Video");
-      if (isYT) {
-        fd.append("description", mergedCaption.trim());
-        fd.append("format", mergedFormat);
-        fd.append("privacyStatus", mergedPrivacy);
-      } else {
-        fd.append("caption", mergedCaption.trim());
-        fd.append("postType", mergedPostType);
-        fd.append("aspectRatio", mergedFormat === "long" ? "16:9" : "9:16");
-      }
-      fd.append("tags", mergedTags.trim());
-      fd.append("mode", mode);
-      fd.append("asyncMerge", "1");
-      if (mode === "queue" && mergedQueuePos) {
-        fd.append("queuePosition", String(mergedQueuePos));
-      }
+      const totalBytes = mergedClips.reduce((acc, c) => acc + (Number(c.size) || 0), 0);
+      const shouldStageDirect =
+        totalBytes > 35 * 1024 * 1024 || mergedClips.some((c) => (Number(c.size) || 0) > 25 * 1024 * 1024);
 
-      let res;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      let stagedClipUrls = null;
+      if (shouldStageDirect) {
         try {
-          res = await fetch(`${apiBase}/upload-merged`, {
-            method: "POST",
-            headers: authOnlyHeaders(),
-            body: fd,
-          });
-          if (res.status >= 502 && res.status <= 504 && attempt === 0) {
-            await ensureBackendAwake();
-            continue;
+          stagedClipUrls = await stageClipsDirectToCloudinary(mergedClips);
+        } catch (stageErr) {
+          if (totalBytes > 90 * 1024 * 1024) {
+            throw stageErr;
           }
-          break;
-        } catch (uploadErr) {
-          if (attempt === 0) {
-            await ensureBackendAwake();
-            continue;
-          }
-          throw uploadErr;
+          stagedClipUrls = null;
         }
       }
-      let data = await safeParseJson(res);
-      if (!res.ok || !data.success) throw new Error(data.error || "Merged upload failed.");
 
-      if (data.async && data.jobId) {
-        const deadline = Date.now() + 10 * 60 * 1000;
-        let transientErrors = 0;
-        let completed = false;
-        while (Date.now() < deadline) {
-          await new Promise((r) => setTimeout(r, 2000));
-          try {
-            const pollRes = await fetch(`${apiBase}/merge-jobs/${data.jobId}`, {
-              headers: jsonHeaders(),
-            });
-            const pollData = await safeParseJson(pollRes);
-            transientErrors = 0;
-            if (pollRes.status === 404) {
-              throw new Error(pollData.error || "Merge job expired before completion.");
-            }
-            if (pollData.status === "completed") {
-              data = pollData;
-              completed = true;
-              break;
-            }
-            if (pollData.status === "failed" || !pollRes.ok) {
-              throw new Error(pollData.error || "Video merge failed on server.");
-            }
-          } catch (pollErr) {
-            if (pollErr.message && !/failed to fetch|network|http 50[234]/i.test(pollErr.message)) {
-              throw pollErr;
-            }
-            transientErrors += 1;
-            if (transientErrors >= 5) {
-              throw new Error(pollErr.message || "Lost connection while checking merge progress.");
-            }
-          }
+      const data = await postAgentWithRetry(`${apiBase}/upload-merged`, () => {
+        if (stagedClipUrls) {
+          return {
+            method: "POST",
+            headers: jsonHeaders(),
+            body: JSON.stringify({
+              clipUrls: stagedClipUrls,
+              title: mergedTitle.trim() || "Merged Story Video",
+              ...(isYT
+                ? {
+                    description: mergedCaption.trim(),
+                    format: mergedFormat,
+                    privacyStatus: mergedPrivacy,
+                  }
+                : {
+                    caption: mergedCaption.trim(),
+                    postType: mergedPostType,
+                    aspectRatio: mergedFormat === "long" ? "16:9" : "9:16",
+                  }),
+              tags: mergedTags.trim(),
+              mode,
+              asyncMerge: "1",
+              ...(mode === "queue" && mergedQueuePos ? { queuePosition: Number(mergedQueuePos) } : {}),
+            }),
+          };
         }
-        if (!completed) {
-          throw new Error("Video merge is taking longer than expected. Refresh in a minute to check your queue.");
+
+        const fd = new FormData();
+        mergedClips.forEach((c) => fd.append("clips", c.file, c.name || "clip.mp4"));
+        fd.append("title", mergedTitle.trim() || "Merged Story Video");
+        if (isYT) {
+          fd.append("description", mergedCaption.trim());
+          fd.append("format", mergedFormat);
+          fd.append("privacyStatus", mergedPrivacy);
+        } else {
+          fd.append("caption", mergedCaption.trim());
+          fd.append("postType", mergedPostType);
+          fd.append("aspectRatio", mergedFormat === "long" ? "16:9" : "9:16");
         }
-      }
+        fd.append("tags", mergedTags.trim());
+        fd.append("mode", mode);
+        fd.append("asyncMerge", "1");
+        if (mode === "queue" && mergedQueuePos) {
+          fd.append("queuePosition", String(mergedQueuePos));
+        }
+        return {
+          method: "POST",
+          headers: authOnlyHeaders(),
+          body: fd,
+        };
+      });
 
       setMergedClips([]);
       setMergedTitle("");
@@ -369,22 +445,21 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
 
   // ── SINGLE / BATCH CLIPS HANDLERS ──
   const handleSelectSingleClips = (e) => {
-    const files = Array.from(e.target.files || []);
+    const files = Array.from(e.target.files || []).filter((f) => f && f.size > 0);
     if (!files.length) return;
     setSingleClips((prev) => [
       ...prev,
       ...files.map((file, i) => ({
         id: `${Date.now()}_${prev.length + i}_${file.name}`,
         file,
-        name: file.name,
-        title: file.name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 95),
+        name: file.name || `Clip ${prev.length + i + 1}.mp4`,
+        title: (file.name || `Clip ${prev.length + i + 1}`).replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 95),
         size: file.size,
       })),
     ]);
     if (files.length === 1 && !singleTitle.trim()) {
-      setSingleTitle(files[0].name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 95));
+      setSingleTitle((files[0].name || "Single Video").replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 95));
     }
-    if (singleInputRef.current) singleInputRef.current.value = "";
   };
 
   const handleSubmitSingle = async (mode) => {
@@ -399,37 +474,83 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
 
     setSubmittingSingle(true);
     try {
-      const fd = new FormData();
-      singleClips.forEach((c) => fd.append("clips", c.file));
-      if (singleVideoUrl.trim() && !singleClips.length) {
-        fd.append("videoUrl", singleVideoUrl.trim());
-      }
-      fd.append("title", singleTitle.trim() || singleClips[0]?.title || "Single Video");
-      if (singleClips.length > 1) {
-        fd.append("clipTitlesJson", JSON.stringify(singleClips.map((c) => c.title)));
-      }
-      if (isYT) {
-        fd.append("description", singleCaption.trim());
-        fd.append("format", singleFormat);
-        fd.append("privacyStatus", singlePrivacy);
-      } else {
-        fd.append("caption", singleCaption.trim());
-        fd.append("postType", singlePostType);
-        fd.append("aspectRatio", singleFormat === "long" ? "16:9" : "9:16");
-      }
-      fd.append("tags", singleTags.trim());
-      fd.append("mode", mode);
-      if (mode === "queue" && singleQueuePos) {
-        fd.append("queuePosition", String(singleQueuePos));
+      await ensureBackendAwake();
+
+      const totalBytes = singleClips.reduce((acc, c) => acc + (Number(c.size) || 0), 0);
+      const shouldStageDirect =
+        singleClips.length > 0 &&
+        (totalBytes > 35 * 1024 * 1024 || singleClips.some((c) => (Number(c.size) || 0) > 25 * 1024 * 1024));
+
+      let stagedClipUrls = null;
+      if (shouldStageDirect) {
+        try {
+          stagedClipUrls = await stageClipsDirectToCloudinary(singleClips);
+        } catch (stageErr) {
+          if (totalBytes > 90 * 1024 * 1024) {
+            throw stageErr;
+          }
+          stagedClipUrls = null;
+        }
       }
 
-      const res = await fetch(`${apiBase}/upload-single`, {
-        method: "POST",
-        headers: authOnlyHeaders(),
-        body: fd,
+      const data = await postAgentWithRetry(`${apiBase}/upload-single`, () => {
+        if (stagedClipUrls) {
+          return {
+            method: "POST",
+            headers: jsonHeaders(),
+            body: JSON.stringify({
+              clipUrls: stagedClipUrls,
+              title: singleTitle.trim() || singleClips[0]?.title || "Single Video",
+              ...(singleClips.length > 1 ? { clipTitlesJson: JSON.stringify(singleClips.map((c) => c.title)) } : {}),
+              ...(isYT
+                ? {
+                    description: singleCaption.trim(),
+                    format: singleFormat,
+                    privacyStatus: singlePrivacy,
+                  }
+                : {
+                    caption: singleCaption.trim(),
+                    postType: singlePostType,
+                    aspectRatio: singleFormat === "long" ? "16:9" : "9:16",
+                  }),
+              tags: singleTags.trim(),
+              mode,
+              asyncMerge: "1",
+              ...(mode === "queue" && singleQueuePos ? { queuePosition: Number(singleQueuePos) } : {}),
+            }),
+          };
+        }
+
+        const fd = new FormData();
+        singleClips.forEach((c) => fd.append("clips", c.file, c.name || "clip.mp4"));
+        if (singleVideoUrl.trim() && !singleClips.length) {
+          fd.append("videoUrl", singleVideoUrl.trim());
+        }
+        fd.append("title", singleTitle.trim() || singleClips[0]?.title || "Single Video");
+        if (singleClips.length > 1) {
+          fd.append("clipTitlesJson", JSON.stringify(singleClips.map((c) => c.title)));
+        }
+        if (isYT) {
+          fd.append("description", singleCaption.trim());
+          fd.append("format", singleFormat);
+          fd.append("privacyStatus", singlePrivacy);
+        } else {
+          fd.append("caption", singleCaption.trim());
+          fd.append("postType", singlePostType);
+          fd.append("aspectRatio", singleFormat === "long" ? "16:9" : "9:16");
+        }
+        fd.append("tags", singleTags.trim());
+        fd.append("mode", mode);
+        fd.append("asyncMerge", "1");
+        if (mode === "queue" && singleQueuePos) {
+          fd.append("queuePosition", String(singleQueuePos));
+        }
+        return {
+          method: "POST",
+          headers: authOnlyHeaders(),
+          body: fd,
+        };
       });
-      const data = await safeParseJson(res);
-      if (!res.ok || !data.success) throw new Error(data.error || "Single upload failed.");
 
       setSingleClips([]);
       setSingleVideoUrl("");
@@ -513,12 +634,12 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
   const handlePublishQueuedNow = async (id) => {
     setBusyId(id);
     try {
-      const res = await fetch(`${apiBase}/content/${id}/publish`, {
+      await ensureBackendAwake();
+      await postAgentWithRetry(`${apiBase}/content/${id}/publish`, () => ({
         method: "POST",
         headers: jsonHeaders(),
-      });
-      const data = await safeParseJson(res);
-      if (!res.ok || !data.success) throw new Error(data.error || "Publish failed.");
+        body: JSON.stringify({ asyncMerge: "1" }),
+      }));
       notify("Published queued video immediately!");
       await loadOverview();
     } catch (err) {
@@ -954,8 +1075,11 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                 ref={mergedInputRef}
                 type="file"
                 multiple
-                accept="video/*,.mp4,.mov,.webm,.mkv"
+                accept="video/*,.mp4,.mov,.webm,.mkv,.m4v,.3gp"
                 style={{ display: "none" }}
+                onClick={(e) => {
+                  e.target.value = "";
+                }}
                 onChange={handleSelectMergedClips}
               />
               <Box
@@ -1133,8 +1257,11 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
                 ref={singleInputRef}
                 type="file"
                 multiple
-                accept="video/*,.mp4,.mov,.webm,.mkv"
+                accept="video/*,.mp4,.mov,.webm,.mkv,.m4v,.3gp"
                 style={{ display: "none" }}
+                onClick={(e) => {
+                  e.target.value = "";
+                }}
                 onChange={handleSelectSingleClips}
               />
               <Box

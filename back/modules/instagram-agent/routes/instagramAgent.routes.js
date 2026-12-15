@@ -1,7 +1,4 @@
 import express from "express";
-import os from "node:os";
-import path from "node:path";
-import multer from "multer";
 import auth from "../../auth/authh.js";
 import requireAdmin from "../../../shared/middleware/requireAdmin.js";
 import InstagramContent from "../schema/InstagramContent.model.js";
@@ -18,7 +15,10 @@ import {
   stopInstagramAgent,
 } from "../services/instagramAgent.service.js";
 import {
+  createVideoUploadMiddleware,
   getBackgroundMergeJob,
+  getSignedCloudinaryUploadParams,
+  parseClipUrls,
   parseTagsAndHashtags,
   safeUnlinkFiles,
   startBackgroundMergeJob,
@@ -32,26 +32,7 @@ import {
 const router = express.Router();
 router.use(auth, requireAdmin);
 
-const videoUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, os.tmpdir()),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname || ".mp4") || ".mp4";
-      cb(null, `ig_clip_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
-    },
-  }),
-  limits: { fileSize: 500 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (
-      file.mimetype?.startsWith("video/") ||
-      /\.(mp4|mov|webm|mkv|m4v)$/i.test(file.originalname || "")
-    ) {
-      cb(null, true);
-    } else {
-      cb(new Error("Only video files (.mp4, .mov, .webm, .mkv) are allowed."), false);
-    }
-  },
-});
+const handleVideoUpload = createVideoUploadMiddleware("ig_clip", 20);
 
 router.get("/overview", async (req, res) => {
   try {
@@ -130,19 +111,29 @@ router.post("/exchange-token", async (_req, res) => {
   }
 });
 
+router.get("/cloudinary-sign", (_req, res) => {
+  try {
+    res.json({ success: true, ...getSignedCloudinaryUploadParams("agent-staging") });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 /**
  * 1) Multi-Clip Merger: uploads multiple clips in sequence -> merges via FFmpeg -> publish now OR add to queue.
  */
-router.post("/upload-merged", videoUpload.array("clips", 20), async (req, res) => {
+router.post("/upload-merged", handleVideoUpload, async (req, res) => {
   const filePaths = (req.files || []).map((f) => f.path);
   try {
-    if (!filePaths.length && !req.body.videoUrl) {
+    const clipUrls = parseClipUrls(req.body);
+    if (!filePaths.length && !clipUrls.length && !req.body.videoUrl) {
       return res.status(400).json({ error: "Please select video clips to merge in sequence." });
     }
     const aspectRatio =
       req.body.aspectRatio === "16:9" || req.body.format === "long" ? "16:9" : "9:16";
     const payload = {
       filePaths,
+      clipUrls,
       videoUrl: req.body.videoUrl || "",
       title: req.body.title || "Merged Reel",
       caption: req.body.caption || "",
@@ -154,7 +145,7 @@ router.post("/upload-merged", videoUpload.array("clips", 20), async (req, res) =
       queuePosition: req.body.queuePosition ? Number(req.body.queuePosition) : null,
     };
 
-    if (req.body.asyncMerge === "1" || req.query.async === "1") {
+    if (req.body.asyncMerge === "1" || req.body.asyncMerge === true || req.query.async === "1") {
       const job = startBackgroundMergeJob(async () => {
         try {
           const result = await createOrPublishInstagramUpload(payload);
@@ -196,15 +187,17 @@ router.get("/merge-jobs/:jobId", (req, res) => {
 /**
  * 2) Single Clip Upload (or batch multiple separate single clips directly into numbered queue positions).
  */
-router.post("/upload-single", videoUpload.array("clips", 20), async (req, res) => {
+router.post("/upload-single", handleVideoUpload, async (req, res) => {
   const filePaths = (req.files || []).map((f) => f.path);
   try {
+    const clipUrls = parseClipUrls(req.body);
     const mode = req.body.mode === "publish_now" ? "publish_now" : "queue";
     const postType = req.body.postType === "story" ? "story" : "reel";
     const aspectRatio =
       req.body.aspectRatio === "16:9" || req.body.format === "long" ? "16:9" : "9:16";
+    const totalCount = filePaths.length || clipUrls.length;
 
-    if (filePaths.length > 1) {
+    if (totalCount > 1) {
       if (mode === "publish_now") {
         safeUnlinkFiles(filePaths);
         return res.status(400).json({
@@ -220,39 +213,55 @@ router.post("/upload-single", videoUpload.array("clips", 20), async (req, res) =
         } catch (_) {}
       }
 
-      for (let i = 0; i < filePaths.length; i += 1) {
-        const origName = (req.files[i]?.originalname || `Clip ${i + 1}`)
-          .replace(/\.[^/.]+$/, "")
-          .replace(/[_-]+/g, " ")
-          .trim();
-        const itemTitle =
-          String(baseTitles[i] || "").trim() ||
-          (req.body.title ? `${req.body.title} #${i + 1}` : origName);
-        const resItem = await createOrPublishInstagramUpload({
-          filePaths: [filePaths[i]],
-          title: itemTitle,
-          caption: req.body.caption || itemTitle,
-          tags: req.body.tags || "",
-          postType,
-          aspectRatio,
-          uploadType: "single",
-          mode: "queue",
-          queuePosition: startPos ? startPos + i : null,
+      const runBatch = async () => {
+        for (let i = 0; i < totalCount; i += 1) {
+          const origName = (req.files?.[i]?.originalname || `Clip ${i + 1}`)
+            .replace(/\.[^/.]+$/, "")
+            .replace(/[_-]+/g, " ")
+            .trim();
+          const itemTitle =
+            String(baseTitles[i] || "").trim() ||
+            (req.body.title ? `${req.body.title} #${i + 1}` : origName);
+          const resItem = await createOrPublishInstagramUpload({
+            filePaths: filePaths[i] ? [filePaths[i]] : [],
+            videoUrl: clipUrls[i] || "",
+            title: itemTitle,
+            caption: req.body.caption || itemTitle,
+            tags: req.body.tags || "",
+            postType,
+            aspectRatio,
+            uploadType: "single",
+            mode: "queue",
+            queuePosition: startPos ? startPos + i : null,
+          });
+          created.push(resItem.content);
+        }
+        return {
+          items: created,
+          published: false,
+          queue: await getQueuedItems(InstagramContent),
+        };
+      };
+
+      if (req.body.asyncMerge === "1" || req.body.asyncMerge === true || req.query.async === "1") {
+        const job = startBackgroundMergeJob(async () => {
+          try {
+            return await runBatch();
+          } catch (err) {
+            safeUnlinkFiles(filePaths);
+            throw err;
+          }
         });
-        created.push(resItem.content);
+        return res.status(202).json({ success: true, async: true, jobId: job.jobId });
       }
 
-      return res.json({
-        success: true,
-        items: created,
-        published: false,
-        queue: await getQueuedItems(InstagramContent),
-      });
+      const batchResult = await runBatch();
+      return res.json({ success: true, ...batchResult });
     }
 
-    const result = await createOrPublishInstagramUpload({
+    const singlePayload = {
       filePaths,
-      videoUrl: req.body.videoUrl || "",
+      videoUrl: req.body.videoUrl || clipUrls[0] || "",
       title: req.body.title || req.files?.[0]?.originalname?.replace(/\.[^/.]+$/, "") || "Single Reel",
       caption: req.body.caption || "",
       tags: req.body.tags || "",
@@ -261,7 +270,22 @@ router.post("/upload-single", videoUpload.array("clips", 20), async (req, res) =
       uploadType: "single",
       mode,
       queuePosition: req.body.queuePosition ? Number(req.body.queuePosition) : null,
-    });
+    };
+
+    if (req.body.asyncMerge === "1" || req.body.asyncMerge === true || req.query.async === "1") {
+      const job = startBackgroundMergeJob(async () => {
+        try {
+          const result = await createOrPublishInstagramUpload(singlePayload);
+          return { ...result, queue: await getQueuedItems(InstagramContent) };
+        } catch (err) {
+          safeUnlinkFiles(filePaths);
+          throw err;
+        }
+      });
+      return res.status(202).json({ success: true, async: true, jobId: job.jobId });
+    }
+
+    const result = await createOrPublishInstagramUpload(singlePayload);
     res.json({
       success: true,
       ...result,
@@ -323,6 +347,13 @@ router.post("/content/:id/publish", async (req, res) => {
   try {
     const doc = await InstagramContent.findById(req.params.id);
     if (!doc) return res.status(404).json({ error: "Content not found." });
+    if (req.body?.asyncMerge === "1" || req.body?.asyncMerge === true || req.query.async === "1") {
+      const job = startBackgroundMergeJob(async () => {
+        const published = await publishContent(doc);
+        return { content: published, queue: await getQueuedItems(InstagramContent) };
+      });
+      return res.status(202).json({ success: true, async: true, jobId: job.jobId });
+    }
     const published = await publishContent(doc);
     res.json({
       success: true,

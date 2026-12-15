@@ -157,6 +157,7 @@ export async function publishYouTubeContent(contentDoc) {
  */
 export async function createOrPublishYouTubeUpload({
   filePaths = [],
+  clipUrls = [],
   videoUrl = "",
   title = "",
   description = "",
@@ -168,13 +169,19 @@ export async function createOrPublishYouTubeUpload({
   queuePosition = null,
 }) {
   const files = (filePaths || []).filter(Boolean);
+  const remoteClips = (clipUrls || []).filter((u) => /^https?:\/\//i.test(String(u || "")));
   let assetUrl = String(videoUrl || "").trim();
-  let clipCount = files.length || 1;
+  let clipCount = files.length || remoteClips.length || 1;
 
   try {
-    if (files.length > 1 || (uploadType === "merged_story" && files.length >= 1)) {
+    if (
+      files.length > 1 ||
+      remoteClips.length > 1 ||
+      (uploadType === "merged_story" && (files.length >= 1 || remoteClips.length >= 1))
+    ) {
       const merged = await mergeClipsInSequence({
         filePaths: files,
+        clipUrls: remoteClips,
         aspectRatio: format === "long" ? "16:9" : "9:16",
         folder: "youtube-agent/merged",
       });
@@ -183,6 +190,9 @@ export async function createOrPublishYouTubeUpload({
     } else if (files.length === 1) {
       const up = await uploadVideoFileToCloudinary(files[0], "youtube-agent/singles");
       assetUrl = up.videoUrl;
+      clipCount = 1;
+    } else if (remoteClips.length === 1 && !assetUrl) {
+      assetUrl = remoteClips[0];
       clipCount = 1;
     }
   } finally {

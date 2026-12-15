@@ -1,7 +1,4 @@
 import express from "express";
-import os from "node:os";
-import path from "node:path";
-import multer from "multer";
 import auth from "../../auth/authh.js";
 import requireAdmin from "../../../shared/middleware/requireAdmin.js";
 import YouTubeContent from "../schema/YouTubeContent.model.js";
@@ -22,7 +19,10 @@ import {
   stopYouTubeAgent,
 } from "../services/youtubeAgent.service.js";
 import {
+  createVideoUploadMiddleware,
   getBackgroundMergeJob,
+  getSignedCloudinaryUploadParams,
+  parseClipUrls,
   parseTagsAndHashtags,
   safeUnlinkFiles,
   startBackgroundMergeJob,
@@ -36,26 +36,7 @@ import {
 const router = express.Router();
 export const youtubeOAuthCallbackRouter = express.Router();
 
-const videoUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, os.tmpdir()),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname || ".mp4") || ".mp4";
-      cb(null, `yt_clip_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
-    },
-  }),
-  limits: { fileSize: 500 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (
-      file.mimetype?.startsWith("video/") ||
-      /\.(mp4|mov|webm|mkv|m4v)$/i.test(file.originalname || "")
-    ) {
-      cb(null, true);
-    } else {
-      cb(new Error("Only video files (.mp4, .mov, .webm, .mkv) are allowed."), false);
-    }
-  },
-});
+const handleVideoUpload = createVideoUploadMiddleware("yt_clip", 20);
 
 // Public Google OAuth redirect callback
 youtubeOAuthCallbackRouter.get("/oauth/callback", async (req, res) => {
@@ -155,17 +136,27 @@ router.post("/sync-channel", async (_req, res) => {
   }
 });
 
+router.get("/cloudinary-sign", (_req, res) => {
+  try {
+    res.json({ success: true, ...getSignedCloudinaryUploadParams("agent-staging") });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 /**
  * 1) Multi-Clip Merger: uploads multiple clips in sequence -> merges via FFmpeg -> publish now OR add to queue.
  */
-router.post("/upload-merged", videoUpload.array("clips", 20), async (req, res) => {
+router.post("/upload-merged", handleVideoUpload, async (req, res) => {
   const filePaths = (req.files || []).map((f) => f.path);
   try {
-    if (!filePaths.length && !req.body.videoUrl) {
+    const clipUrls = parseClipUrls(req.body);
+    if (!filePaths.length && !clipUrls.length && !req.body.videoUrl) {
       return res.status(400).json({ error: "Please select video clips to merge in sequence." });
     }
     const payload = {
       filePaths,
+      clipUrls,
       videoUrl: req.body.videoUrl || "",
       title: req.body.title || "Merged Story Video",
       description: req.body.description || "",
@@ -177,7 +168,7 @@ router.post("/upload-merged", videoUpload.array("clips", 20), async (req, res) =
       queuePosition: req.body.queuePosition ? Number(req.body.queuePosition) : null,
     };
 
-    if (req.body.asyncMerge === "1" || req.query.async === "1") {
+    if (req.body.asyncMerge === "1" || req.body.asyncMerge === true || req.query.async === "1") {
       const job = startBackgroundMergeJob(async () => {
         try {
           const result = await createOrPublishYouTubeUpload(payload);
@@ -219,13 +210,15 @@ router.get("/merge-jobs/:jobId", (req, res) => {
 /**
  * 2) Single Clip Upload (or batch multiple separate single clips directly into numbered queue positions).
  */
-router.post("/upload-single", videoUpload.array("clips", 20), async (req, res) => {
+router.post("/upload-single", handleVideoUpload, async (req, res) => {
   const filePaths = (req.files || []).map((f) => f.path);
   try {
+    const clipUrls = parseClipUrls(req.body);
     const mode = req.body.mode === "publish_now" ? "publish_now" : "queue";
+    const totalCount = filePaths.length || clipUrls.length;
 
     // Batch mode: each uploaded clip becomes its own queued item in order (#1, #2, #3...)
-    if (filePaths.length > 1) {
+    if (totalCount > 1) {
       if (mode === "publish_now") {
         safeUnlinkFiles(filePaths);
         return res.status(400).json({
@@ -241,39 +234,55 @@ router.post("/upload-single", videoUpload.array("clips", 20), async (req, res) =
         } catch (_) {}
       }
 
-      for (let i = 0; i < filePaths.length; i += 1) {
-        const origName = (req.files[i]?.originalname || `Clip ${i + 1}`)
-          .replace(/\.[^/.]+$/, "")
-          .replace(/[_-]+/g, " ")
-          .trim();
-        const itemTitle =
-          String(baseTitles[i] || "").trim() ||
-          (req.body.title ? `${req.body.title} #${i + 1}` : origName);
-        const resItem = await createOrPublishYouTubeUpload({
-          filePaths: [filePaths[i]],
-          title: itemTitle,
-          description: req.body.description || itemTitle,
-          tags: req.body.tags || "",
-          format: req.body.format || "short",
-          privacyStatus: req.body.privacyStatus || "public",
-          uploadType: "single",
-          mode: "queue",
-          queuePosition: startPos ? startPos + i : null,
+      const runBatch = async () => {
+        for (let i = 0; i < totalCount; i += 1) {
+          const origName = (req.files?.[i]?.originalname || `Clip ${i + 1}`)
+            .replace(/\.[^/.]+$/, "")
+            .replace(/[_-]+/g, " ")
+            .trim();
+          const itemTitle =
+            String(baseTitles[i] || "").trim() ||
+            (req.body.title ? `${req.body.title} #${i + 1}` : origName);
+          const resItem = await createOrPublishYouTubeUpload({
+            filePaths: filePaths[i] ? [filePaths[i]] : [],
+            videoUrl: clipUrls[i] || "",
+            title: itemTitle,
+            description: req.body.description || itemTitle,
+            tags: req.body.tags || "",
+            format: req.body.format || "short",
+            privacyStatus: req.body.privacyStatus || "public",
+            uploadType: "single",
+            mode: "queue",
+            queuePosition: startPos ? startPos + i : null,
+          });
+          created.push(resItem.content);
+        }
+        return {
+          items: created,
+          published: false,
+          queue: await getQueuedItems(YouTubeContent),
+        };
+      };
+
+      if (req.body.asyncMerge === "1" || req.body.asyncMerge === true || req.query.async === "1") {
+        const job = startBackgroundMergeJob(async () => {
+          try {
+            return await runBatch();
+          } catch (err) {
+            safeUnlinkFiles(filePaths);
+            throw err;
+          }
         });
-        created.push(resItem.content);
+        return res.status(202).json({ success: true, async: true, jobId: job.jobId });
       }
 
-      return res.json({
-        success: true,
-        items: created,
-        published: false,
-        queue: await getQueuedItems(YouTubeContent),
-      });
+      const batchResult = await runBatch();
+      return res.json({ success: true, ...batchResult });
     }
 
-    const result = await createOrPublishYouTubeUpload({
+    const singlePayload = {
       filePaths,
-      videoUrl: req.body.videoUrl || "",
+      videoUrl: req.body.videoUrl || clipUrls[0] || "",
       title: req.body.title || req.files?.[0]?.originalname?.replace(/\.[^/.]+$/, "") || "Single Clip",
       description: req.body.description || "",
       tags: req.body.tags || "",
@@ -282,7 +291,22 @@ router.post("/upload-single", videoUpload.array("clips", 20), async (req, res) =
       uploadType: "single",
       mode,
       queuePosition: req.body.queuePosition ? Number(req.body.queuePosition) : null,
-    });
+    };
+
+    if (req.body.asyncMerge === "1" || req.body.asyncMerge === true || req.query.async === "1") {
+      const job = startBackgroundMergeJob(async () => {
+        try {
+          const result = await createOrPublishYouTubeUpload(singlePayload);
+          return { ...result, queue: await getQueuedItems(YouTubeContent) };
+        } catch (err) {
+          safeUnlinkFiles(filePaths);
+          throw err;
+        }
+      });
+      return res.status(202).json({ success: true, async: true, jobId: job.jobId });
+    }
+
+    const result = await createOrPublishYouTubeUpload(singlePayload);
     res.json({
       success: true,
       ...result,
@@ -351,6 +375,13 @@ router.post("/content/:id/publish", async (req, res) => {
   try {
     const doc = await YouTubeContent.findById(req.params.id);
     if (!doc) return res.status(404).json({ error: "Video not found." });
+    if (req.body?.asyncMerge === "1" || req.body?.asyncMerge === true || req.query.async === "1") {
+      const job = startBackgroundMergeJob(async () => {
+        const published = await publishYouTubeContent(doc);
+        return { content: published, queue: await getQueuedItems(YouTubeContent) };
+      });
+      return res.status(202).json({ success: true, async: true, jobId: job.jobId });
+    }
     const published = await publishYouTubeContent(doc);
     res.json({
       success: true,

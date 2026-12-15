@@ -2,6 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import multer from "multer";
 import ffmpegStatic from "ffmpeg-static";
 import { cloudinary } from "../../config/cloudinary.js";
 
@@ -88,7 +91,7 @@ export function probeVideoStreamInfo(filePath) {
       const isRotated =
         /rotation of\s*-?(?:90|270)(?:\.00)?\s*degrees/i.test(stderr) ||
         /rotate\s*:\s*(?:90|270)\b/i.test(stderr);
-      if (isRotated && width > height) {
+      if (isRotated) {
         [width, height] = [height, width];
       }
 
@@ -206,10 +209,51 @@ export async function uploadVideoFileToCloudinary(filePath, folder = "agent-uplo
   };
 }
 
+export function getSignedCloudinaryUploadParams(folder = "agent-staging") {
+  const cfg = cloudinary.config();
+  if (!cfg.cloud_name || !cfg.api_key || !cfg.api_secret) {
+    throw new Error("Cloudinary credentials are not configured on the server.");
+  }
+  const timestamp = Math.round(Date.now() / 1000);
+  const signature = cloudinary.utils.api_sign_request({ timestamp, folder }, cfg.api_secret);
+  return {
+    cloudName: cfg.cloud_name,
+    apiKey: cfg.api_key,
+    timestamp,
+    signature,
+    folder,
+  };
+}
+
+export async function downloadRemoteClipToTemp(url, idx = 0) {
+  const res = await fetch(url);
+  if (!res.ok || !res.body) {
+    throw new Error(`Failed to fetch staged clip #${idx + 1} (${res.status})`);
+  }
+  const extMatch = String(url).match(/\.(mp4|mov|webm|mkv|m4v|3gp)(?:\?|$)/i);
+  const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : ".mp4";
+  const tmpPath = path.join(os.tmpdir(), `remote_clip_${Date.now()}_${idx}${ext}`);
+  await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmpPath));
+  return tmpPath;
+}
+
+export async function destroyStagedCloudinaryClips(urls = []) {
+  for (const url of urls) {
+    if (typeof url === "string" && url.includes("res.cloudinary.com") && url.includes("/agent-staging")) {
+      const publicId = getCloudinaryPublicId(url);
+      if (publicId) {
+        await cloudinary.uploader.destroy(publicId, { resource_type: "video" }).catch(() => {});
+      }
+    }
+  }
+}
+
 function clipsHaveUniformStream(infos) {
   if (!infos.length) return false;
   const base = infos[0];
-  if (!base.vCodec) return false;
+  // Require H.264 + AAC so mobile HEVC / VP9 / 3GP clips are always transcoded to playable MP4
+  if (base.vCodec !== "h264") return false;
+  if (base.hasAudio && base.aCodec !== "aac") return false;
   return infos.every(
     (inf) =>
       inf.width === base.width &&
@@ -233,11 +277,20 @@ function matchesRequestedAspect(baseInfo, aspectRatio) {
  * Normalizes a single video clip into a uniform MPEG-TS segment using single-threaded FFmpeg
  * (~80 MB peak RAM, safe inside 512 MB Render containers) while preserving crisp CRF 16 quality.
  */
-async function normalizeClipToTsSegment({ clipPath, info, outSegPath, targetW, targetH, targetFps }) {
-  const vf = `scale=${targetW}:${targetH}:flags=bicubic:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:color=#000000,setsar=1,fps=${targetFps},format=yuv420p`;
+async function normalizeClipToTsSegment({
+  clipPath,
+  info,
+  outSegPath,
+  targetW,
+  targetH,
+  targetFps,
+  forceSilent = false,
+}) {
+  const vf = `scale=${targetW}:${targetH}:flags=bilinear:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:color=#000000,setsar=1,fps=${targetFps},format=yuv420p`;
+  const useAudio = info.hasAudio && !forceSilent;
 
   const args = ["-threads", "1", "-filter_threads", "1", "-i", clipPath];
-  if (!info.hasAudio) {
+  if (!useAudio) {
     args.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
     args.push("-map", "0:v:0", "-map", "1:a:0", "-shortest");
   } else {
@@ -245,11 +298,13 @@ async function normalizeClipToTsSegment({ clipPath, info, outSegPath, targetW, t
   }
 
   args.push("-vf", vf);
-  if (info.hasAudio) {
+  if (useAudio) {
     args.push("-af", "aformat=sample_rates=48000:channel_layouts=stereo,aresample=async=1");
   }
 
   args.push(
+    "-max_muxing_queue_size",
+    "1024",
     "-c:v",
     "libx264",
     "-profile:v",
@@ -272,7 +327,23 @@ async function normalizeClipToTsSegment({ clipPath, info, outSegPath, targetW, t
     outSegPath
   );
 
-  await runFfmpeg(args);
+  try {
+    await runFfmpeg(args);
+  } catch (err) {
+    // Fallback cleanly if a phone video reports an audio track whose packets are empty/corrupt
+    if (useAudio && !forceSilent) {
+      return normalizeClipToTsSegment({
+        clipPath,
+        info,
+        outSegPath,
+        targetW,
+        targetH,
+        targetFps,
+        forceSilent: true,
+      });
+    }
+    throw err;
+  }
 }
 
 /**
@@ -283,10 +354,15 @@ async function normalizeClipToTsSegment({ clipPath, info, outSegPath, targetW, t
  */
 export async function mergeClipsInSequence({
   filePaths = [],
+  clipUrls = [],
   aspectRatio = "auto",
   folder = "agent-merged",
 } = {}) {
-  if (!Array.isArray(filePaths) || filePaths.length === 0) {
+  const downloadedTempPaths = [];
+  const allWorkingPaths = [...(Array.isArray(filePaths) ? filePaths : [])].filter(Boolean);
+  const remoteList = Array.isArray(clipUrls) ? clipUrls.filter((u) => /^https?:\/\//i.test(String(u || ""))) : [];
+
+  if (!allWorkingPaths.length && !remoteList.length) {
     throw new Error("Please select at least 1 video clip.");
   }
 
@@ -296,21 +372,29 @@ export async function mergeClipsInSequence({
   const segmentPaths = [];
 
   try {
-    if (filePaths.length === 1) {
-      const up = await uploadVideoFileToCloudinary(filePaths[0], folder);
+    if (!allWorkingPaths.length && remoteList.length) {
+      for (let i = 0; i < remoteList.length; i += 1) {
+        const tmp = await downloadRemoteClipToTemp(remoteList[i], i);
+        downloadedTempPaths.push(tmp);
+        allWorkingPaths.push(tmp);
+      }
+    }
+
+    if (allWorkingPaths.length === 1) {
+      const up = await uploadVideoFileToCloudinary(allWorkingPaths[0], folder);
       return { ...up, clipCount: 1 };
     }
 
     // Sequential probe keeps child process memory low
     const infos = [];
-    for (const p of filePaths) {
+    for (const p of allWorkingPaths) {
       infos.push(await probeVideoStreamInfo(p));
     }
 
-    // Fast lossless stream-copy path when all clips share dimensions, codec & audio layout and match chosen aspect
+    // Fast lossless stream-copy path when all clips are H.264/AAC, share dims/fps & match chosen aspect
     if (clipsHaveUniformStream(infos) && matchesRequestedAspect(infos[0], aspectRatio)) {
       try {
-        const listLines = filePaths
+        const listLines = allWorkingPaths
           .map((p) => `file '${path.resolve(p).replace(/\\/g, "/").replace(/'/g, "'\\''")}'`)
           .join("\n");
         fs.writeFileSync(listPath, listLines, "utf8");
@@ -334,7 +418,7 @@ export async function mergeClipsInSequence({
         ]);
         if (fs.existsSync(outPath) && fs.statSync(outPath).size > 1000) {
           const up = await uploadVideoFileToCloudinary(outPath, folder);
-          return { ...up, clipCount: filePaths.length };
+          return { ...up, clipCount: allWorkingPaths.length };
         }
       } catch (copyErr) {
         console.warn("[Merge Stream-Copy fallback to sequential encode]:", copyErr.message);
@@ -372,19 +456,19 @@ export async function mergeClipsInSequence({
     const targetFps = Math.max(24, Math.min(60, Math.round(infos[0].fps || 30)));
 
     // Normalize 1 clip at a time so RAM stays <100 MB regardless of total clip count
-    for (let i = 0; i < filePaths.length; i += 1) {
+    for (let i = 0; i < allWorkingPaths.length; i += 1) {
       const segPath = path.join(os.tmpdir(), `seg_${stamp}_${i}.ts`);
       segmentPaths.push(segPath);
       await normalizeClipToTsSegment({
-        clipPath: filePaths[i],
+        clipPath: allWorkingPaths[i],
         info: infos[i],
         outSegPath: segPath,
         targetW,
         targetH,
         targetFps,
       });
-      // Free uploaded input file immediately once normalized to keep /tmp lean
-      safeUnlinkFiles([filePaths[i]]);
+      // Free input file immediately once normalized to keep /tmp lean
+      safeUnlinkFiles([allWorkingPaths[i]]);
     }
 
     const segLines = segmentPaths
@@ -412,9 +496,12 @@ export async function mergeClipsInSequence({
     ]);
 
     const up = await uploadVideoFileToCloudinary(outPath, folder);
-    return { ...up, clipCount: filePaths.length };
+    return { ...up, clipCount: allWorkingPaths.length };
   } finally {
-    safeUnlinkFiles([...filePaths, ...segmentPaths, outPath, listPath]);
+    safeUnlinkFiles([...allWorkingPaths, ...downloadedTempPaths, ...segmentPaths, outPath, listPath]);
+    if (remoteList.length) {
+      await destroyStagedCloudinaryClips(remoteList);
+    }
   }
 }
 
@@ -466,3 +553,65 @@ export function getBackgroundMergeJob(jobId) {
   pruneExpiredMergeJobs();
   return mergeJobs.get(jobId) || null;
 }
+
+export function parseClipUrls(body = {}) {
+  const raw = body?.clipUrls;
+  if (Array.isArray(raw)) {
+    return raw.map((u) => String(u || "").trim()).filter((u) => /^https?:\/\//i.test(u));
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((u) => String(u || "").trim()).filter((u) => /^https?:\/\//i.test(u));
+      }
+    } catch (_) {}
+  }
+  return [];
+}
+
+/**
+ * Shared mobile-safe Multer video middleware: skips when body is JSON (clipUrls),
+ * accepts Android/iOS camera & gallery mimetypes, and always responds with JSON on upload errors.
+ */
+export function createVideoUploadMiddleware(prefix = "clip", maxFiles = 20) {
+  const upload = multer({
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => cb(null, os.tmpdir()),
+      filename: (_req, file, cb) => {
+        const ext = path.extname(file.originalname || ".mp4") || ".mp4";
+        cb(null, `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
+      },
+    }),
+    limits: { fileSize: 500 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      const mime = String(file.mimetype || "").toLowerCase();
+      const name = String(file.originalname || "");
+      const ext = path.extname(name);
+      if (
+        mime.startsWith("video/") ||
+        mime === "application/octet-stream" ||
+        !mime ||
+        !ext ||
+        /\.(mp4|mov|webm|mkv|m4v|3gp|avi|hevc|mpeg|mpg|ts|mts)$/i.test(name)
+      ) {
+        cb(null, true);
+      } else {
+        cb(new Error("Only video files (.mp4, .mov, .webm, .mkv, .3gp) are allowed."), false);
+      }
+    },
+  }).array("clips", maxFiles);
+
+  return (req, res, next) => {
+    if (req.is("application/json")) {
+      return next();
+    }
+    upload(req, res, (err) => {
+      if (err) {
+        return res.status(400).json({ error: err.message || "Video upload failed." });
+      }
+      return next();
+    });
+  };
+}
+

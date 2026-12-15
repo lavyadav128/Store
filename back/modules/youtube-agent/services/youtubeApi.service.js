@@ -126,13 +126,14 @@ export async function exchangeYouTubeOAuthCode(code) {
   return config;
 }
 
-export async function getValidYouTubeAccessToken() {
+export async function getValidYouTubeAccessToken(forceRefresh = false) {
   const config = await YouTubeAgentConfig.findOne({ key: "default" });
   if (!config?.oauthTokens?.accessToken && !config?.oauthTokens?.refreshToken) {
     return null;
   }
 
   const expiresSoon =
+    forceRefresh ||
     !config.oauthTokens.expiryDate ||
     config.oauthTokens.expiryDate - Date.now() < 120 * 1000;
 
@@ -313,7 +314,7 @@ export async function uploadVideoToYouTube({
   privacyStatus = "public",
   categoryId = "22",
 }) {
-  const accessToken = await getValidYouTubeAccessToken();
+  let accessToken = await getValidYouTubeAccessToken(false);
   if (!accessToken) {
     throw new Error("Connect your YouTube channel via OAuth before publishing videos.");
   }
@@ -346,7 +347,7 @@ export async function uploadVideoToYouTube({
     },
   };
 
-  const initRes = await fetch(
+  let initRes = await fetch(
     `${YOUTUBE_UPLOAD_BASE}?uploadType=resumable&part=snippet,status`,
     {
       method: "POST",
@@ -359,6 +360,23 @@ export async function uploadVideoToYouTube({
       body: JSON.stringify(metadata),
     }
   );
+
+  if (initRes.status === 401) {
+    accessToken = await getValidYouTubeAccessToken(true);
+    initRes = await fetch(
+      `${YOUTUBE_UPLOAD_BASE}?uploadType=resumable&part=snippet,status`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json; charset=UTF-8",
+          "X-Upload-Content-Length": String(videoBuffer.length),
+          "X-Upload-Content-Type": "video/mp4",
+        },
+        body: JSON.stringify(metadata),
+      }
+    );
+  }
 
   if (!initRes.ok) {
     const errText = await initRes.text();
