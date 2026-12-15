@@ -384,87 +384,105 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       xhr.send(formData);
     });
 
-  const stageClipsDirectToCloudinary = async (clips, onStatus) => {
-    const signRes = await fetch(`${apiBase}/cloudinary-sign`, { headers: jsonHeaders(), cache: "no-store" });
-    const sig = await safeParseJson(signRes);
-    if (!signRes.ok || !sig.signature) {
-      throw new Error(sig.error || "Could not prepare direct video upload.");
+  const fetchCloudinarySignWithRetry = async () => {
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const signRes = await fetch(`${apiBase}/cloudinary-sign`, { headers: jsonHeaders(), cache: "no-store" });
+        const sig = await safeParseJson(signRes);
+        if (signRes.ok && sig.signature) {
+          return sig;
+        }
+        lastErr = new Error(sig.error || `Upload sign HTTP ${signRes.status}`);
+      } catch (err) {
+        lastErr = err;
+      }
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));
+        await ensureBackendAwake().catch(() => {});
+      }
+    }
+    throw lastErr || new Error("Could not prepare direct video upload.");
+  };
+
+  const uploadSingleClipToCloudinary = async (c, idx, totalClips, sig, onStatus) => {
+    if (c.size > 98 * 1024 * 1024) {
+      throw new Error(`Clip "${c.name}" is ${(c.size / (1024 * 1024)).toFixed(0)} MB (max 98 MB per clip on cloud upload).`);
     }
 
-    const CHUNK_SIZE = 6 * 1024 * 1024;
+    const CHUNK_SIZE = isYT ? Math.floor(5.3 * 1024 * 1024) : 6 * 1024 * 1024;
     const uploadEndpoint = `https://api.cloudinary.com/v1_1/${sig.cloudName}/video/upload`;
-    const urls = [];
+    const fileObj = c.file;
+    const totalSize = fileObj.size || c.size;
+    const uniqueId = `mob_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 8)}`;
+    let clipUrl = "";
 
-    for (let i = 0; i < clips.length; i += 1) {
-      const c = clips[i];
-      if (c.size > 98 * 1024 * 1024) {
-        throw new Error(`Clip "${c.name}" is ${(c.size / (1024 * 1024)).toFixed(0)} MB (max 98 MB per clip on cloud upload). Trim or split it slightly smaller.`);
-      }
+    for (let start = 0; start < totalSize; start += CHUNK_SIZE) {
+      const end = Math.min(start + CHUNK_SIZE, totalSize);
+      const isChunked = totalSize > CHUNK_SIZE;
+      const partBlob = isChunked ? fileObj.slice(start, end, fileObj.type || "video/mp4") : fileObj;
 
-      const fileObj = c.file;
-      const totalSize = fileObj.size || c.size;
-      const uniqueId = `mob_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 8)}`;
-      let clipUrl = "";
+      let chunkRes = null;
+      let lastChunkErr = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const cfd = new FormData();
+          cfd.append("file", partBlob, c.name || `clip_${idx + 1}.mp4`);
+          cfd.append("api_key", sig.apiKey);
+          cfd.append("timestamp", String(sig.timestamp));
+          cfd.append("signature", sig.signature);
+          cfd.append("folder", sig.folder);
 
-      for (let start = 0; start < totalSize; start += CHUNK_SIZE) {
-        const end = Math.min(start + CHUNK_SIZE, totalSize);
-        const isChunked = totalSize > CHUNK_SIZE;
-        const partBlob = isChunked ? fileObj.slice(start, end, fileObj.type || "video/mp4") : fileObj;
+          const headers = isChunked
+            ? {
+                "X-Unique-Upload-Id": uniqueId,
+                "Content-Range": `bytes ${start}-${end - 1}/${totalSize}`,
+              }
+            : {};
 
-        let chunkRes = null;
-        let lastChunkErr = null;
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          try {
-            const cfd = new FormData();
-            cfd.append("file", partBlob, c.name || `clip_${i + 1}.mp4`);
-            cfd.append("api_key", sig.apiKey);
-            cfd.append("timestamp", String(sig.timestamp));
-            cfd.append("signature", sig.signature);
-            cfd.append("folder", sig.folder);
-
-            const headers = isChunked
-              ? {
-                  "X-Unique-Upload-Id": uniqueId,
-                  "Content-Range": `bytes ${start}-${end - 1}/${totalSize}`,
-                }
-              : {};
-
-            if (isYT && attempt === 2 && typeof fetch === "function") {
-              const fRes = await fetch(uploadEndpoint, {
-                method: "POST",
-                headers,
-                body: cfd,
-                cache: "no-store",
-              });
-              const fData = await safeParseJson(fRes).catch(() => null);
-              chunkRes = { ok: fRes.ok, status: fRes.status, data: fData };
-            } else {
-              chunkRes = await uploadChunkXhr(uploadEndpoint, cfd, headers, (chunkFrac) => {
-                const overallBytes = start + chunkFrac * (end - start);
-                const pct = Math.min(99, Math.round((overallBytes / Math.max(1, totalSize)) * 100));
-                if (onStatus) onStatus(`Uploading ${i + 1}/${clips.length} (${pct}%)...`);
-              });
-            }
-            if (chunkRes.ok) break;
-            lastChunkErr = new Error(chunkRes.data?.error?.message || `Cloud upload HTTP ${chunkRes.status}`);
-          } catch (err) {
-            lastChunkErr = err;
+          if (isYT && attempt === 2 && typeof fetch === "function") {
+            const fRes = await fetch(uploadEndpoint, {
+              method: "POST",
+              headers,
+              body: cfd,
+              cache: "no-store",
+            });
+            const fData = await safeParseJson(fRes).catch(() => null);
+            chunkRes = { ok: fRes.ok, status: fRes.status, data: fData };
+          } else {
+            chunkRes = await uploadChunkXhr(uploadEndpoint, cfd, headers, (chunkFrac) => {
+              const overallBytes = start + chunkFrac * (end - start);
+              const pct = Math.min(99, Math.round((overallBytes / Math.max(1, totalSize)) * 100));
+              if (onStatus) onStatus(`Uploading ${idx + 1}/${totalClips} (${pct}%)...`);
+            });
           }
-          await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+          if (chunkRes.ok) break;
+          lastChunkErr = new Error(chunkRes.data?.error?.message || `Cloud upload HTTP ${chunkRes.status}`);
+        } catch (err) {
+          lastChunkErr = err;
         }
-
-        if (!chunkRes || !chunkRes.ok) {
-          throw lastChunkErr || new Error(`Failed uploading clip #${i + 1}.`);
-        }
-        if (chunkRes.data?.secure_url) {
-          clipUrl = chunkRes.data.secure_url;
-        }
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
       }
 
-      if (!clipUrl) {
-        throw new Error(`Cloud upload did not return URL for clip #${i + 1}.`);
+      if (!chunkRes || !chunkRes.ok) {
+        throw lastChunkErr || new Error(`Failed uploading clip #${idx + 1}.`);
       }
-      urls.push(clipUrl);
+      if (chunkRes.data?.secure_url) {
+        clipUrl = chunkRes.data.secure_url;
+      }
+    }
+
+    if (!clipUrl) {
+      throw new Error(`Cloud upload did not return URL for clip #${idx + 1}.`);
+    }
+    return clipUrl;
+  };
+
+  const stageClipsDirectToCloudinary = async (clips, onStatus) => {
+    const sig = await fetchCloudinarySignWithRetry();
+    const urls = [];
+    for (let i = 0; i < clips.length; i += 1) {
+      urls.push(await uploadSingleClipToCloudinary(clips[i], i, clips.length, sig, onStatus));
     }
     return urls;
   };
@@ -541,7 +559,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     return btoa(binary);
   };
 
-  const stageYouTubeClipsViaMicroChunks = async (clips, onStatus) => {
+  const stageYouTubeClipsViaMicroChunks = async (clips, onStatus, clipOffset = 0, totalDisplay = clips.length) => {
     const MICRO_CHUNK_SIZE = 256 * 1024;
     const stagedUploadIds = [];
     const baseAuth = authOnlyHeaders();
@@ -549,6 +567,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
 
     for (let i = 0; i < clips.length; i += 1) {
       const c = clips[i];
+      const displayIdx = clipOffset + i + 1;
       if (c.size > 450 * 1024 * 1024) {
         throw new Error(`Clip "${c.name}" is too large (${(c.size / (1024 * 1024)).toFixed(0)} MB, max 450 MB).`);
       }
@@ -556,7 +575,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       const fileObj = c.file;
       const totalSize = fileObj.size || c.size;
       const totalChunks = Math.max(1, Math.ceil(totalSize / MICRO_CHUNK_SIZE));
-      const uploadId = `yt_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 8)}`;
+      const uploadId = `yt_${Date.now()}_${clipOffset + i}_${Math.random().toString(36).slice(2, 8)}`;
 
       for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
         const start = chunkIndex * MICRO_CHUNK_SIZE;
@@ -567,20 +586,20 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
 
         let uploadedOk = false;
         let lastChunkErr = null;
-        for (let attempt = 0; attempt < 5; attempt += 1) {
+        for (let attempt = 0; attempt < 7; attempt += 1) {
           try {
             const updateProgress = (frac = 1) => {
               const overallBytes = start + frac * (end - start);
               const pct = Math.min(99, Math.round((overallBytes / Math.max(1, totalSize)) * 100));
-              if (onStatus) onStatus(`Safe Upload ${i + 1}/${clips.length} (${pct}%)...`);
+              if (onStatus) onStatus(`Safe Upload ${displayIdx}/${totalDisplay} (${pct}%)...`);
             };
 
-            const useJsonThisAttempt = preferJsonChunks || attempt >= 2;
+            const useJsonThisAttempt = preferJsonChunks || attempt >= 1;
             if (useJsonThisAttempt) {
               const dataB64 = await blobToBase64Chunk(chunkBlob);
               const payloadStr = JSON.stringify({ uploadId, chunkIndex, totalChunks, dataB64 });
 
-              if (attempt === 3) {
+              if (attempt % 2 === 1) {
                 const xhrRes = await uploadChunkXhr(jsonUrl, payloadStr, jsonHeaders(), updateProgress, 35000);
                 if (xhrRes.ok && xhrRes.data?.success) {
                   preferJsonChunks = true;
@@ -616,43 +635,18 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
             } else {
               const cfd = new FormData();
               cfd.append("chunk", chunkBlob, `part_${chunkIndex}.bin`);
-
-              if (attempt === 1 && typeof fetch === "function") {
-                const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-                const timer = controller ? setTimeout(() => controller.abort(), 35000) : null;
-                try {
-                  const res = await fetch(formUrl, {
-                    method: "POST",
-                    headers: baseAuth,
-                    body: cfd,
-                    cache: "no-store",
-                    ...(controller ? { signal: controller.signal } : {}),
-                  });
-                  if (timer) clearTimeout(timer);
-                  const parsed = await safeParseJson(res);
-                  if (res.ok && parsed.success) {
-                    uploadedOk = true;
-                    updateProgress(1);
-                    break;
-                  }
-                  lastChunkErr = new Error(parsed.error || `Chunk HTTP ${res.status}`);
-                } catch (fetchErr) {
-                  if (timer) clearTimeout(timer);
-                  throw fetchErr;
-                }
-              } else {
-                const xhrRes = await uploadChunkXhr(formUrl, cfd, baseAuth, updateProgress, 35000);
-                if (xhrRes.ok && xhrRes.data?.success) {
-                  uploadedOk = true;
-                  break;
-                }
-                lastChunkErr = new Error(xhrRes.data?.error || `Chunk HTTP ${xhrRes.status}`);
+              const xhrRes = await uploadChunkXhr(formUrl, cfd, baseAuth, updateProgress, 35000);
+              if (xhrRes.ok && xhrRes.data?.success) {
+                uploadedOk = true;
+                break;
               }
+              lastChunkErr = new Error(xhrRes.data?.error || `Chunk HTTP ${xhrRes.status}`);
             }
           } catch (err) {
             lastChunkErr = err;
           }
-          await new Promise((r) => setTimeout(r, Math.min(3500, 600 * (attempt + 1))));
+          const waits = [500, 1000, 2000, 3000, 4500, 6000];
+          await new Promise((r) => setTimeout(r, waits[Math.min(attempt, waits.length - 1)]));
           if (attempt >= 1) {
             await ensureBackendAwake().catch(() => {});
           }
@@ -668,7 +662,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       stagedUploadIds.push({
         uploadId,
         totalChunks,
-        filename: c.name || `clip_${i + 1}.mp4`,
+        filename: c.name || `clip_${clipOffset + i + 1}.mp4`,
       });
     }
 
@@ -676,31 +670,57 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
   };
 
   const stageOrPrepareClips = async (clips, onStatus) => {
-    if (!clips.length) return { urls: null, stagedUploadIds: null, stageError: "" };
+    if (!clips.length) return { urls: null, stagedUploadIds: null, clipSources: null, stageError: "" };
     const totalBytes = clips.reduce((acc, c) => acc + (Number(c.size) || 0), 0);
+
+    if (isYT) {
+      let sig = null;
+      try {
+        sig = await fetchCloudinarySignWithRetry();
+      } catch (_) {
+        sig = null;
+      }
+
+      const sources = [];
+      for (let i = 0; i < clips.length; i += 1) {
+        const c = clips[i];
+        let uploadedViaCloudinary = false;
+        if (sig) {
+          try {
+            if (onStatus) onStatus(`Uploading ${i + 1}/${clips.length}...`);
+            const url = await uploadSingleClipToCloudinary(c, i, clips.length, sig, onStatus);
+            sources.push({ kind: "url", url, filename: c.name || `clip_${i + 1}.mp4` });
+            uploadedViaCloudinary = true;
+          } catch (_) {
+            uploadedViaCloudinary = false;
+          }
+        }
+        if (!uploadedViaCloudinary) {
+          if (onStatus) onStatus(`Safe Upload ${i + 1}/${clips.length} (0%)...`);
+          const [staged] = await stageYouTubeClipsViaMicroChunks([c], onStatus, i, clips.length);
+          sources.push({ kind: "staged", ...staged });
+        }
+      }
+
+      if (sources.every((s) => s.kind === "url")) {
+        return { urls: sources.map((s) => s.url), stagedUploadIds: null, clipSources: null, stageError: "" };
+      }
+      if (sources.every((s) => s.kind === "staged")) {
+        return { urls: null, stagedUploadIds: sources, clipSources: null, stageError: "" };
+      }
+      return { urls: null, stagedUploadIds: null, clipSources: sources, stageError: "" };
+    }
 
     try {
       if (onStatus) onStatus(`Uploading 1/${clips.length}...`);
       const urls = await stageClipsDirectToCloudinary(clips, onStatus);
-      return { urls, stagedUploadIds: null, stageError: "" };
+      return { urls, stagedUploadIds: null, clipSources: null, stageError: "" };
     } catch (stageErr) {
       const msg = stageErr?.message || "Clip upload failed";
-      if (isYT) {
-        try {
-          if (onStatus) onStatus(`Switching to safe upload 1/${clips.length}...`);
-          const stagedUploadIds = await stageYouTubeClipsViaMicroChunks(clips, onStatus);
-          return { urls: null, stagedUploadIds, stageError: "" };
-        } catch (fallbackErr) {
-          if (totalBytes > 15 * 1024 * 1024) {
-            throw new Error(`[Direct Upload: ${msg}] ${fallbackErr?.message || "Safe upload failed"}`);
-          }
-          return { urls: null, stagedUploadIds: null, stageError: `${msg} / ${fallbackErr?.message || ""}` };
-        }
-      }
       if (totalBytes > 15 * 1024 * 1024) {
         throw new Error(`[Direct Upload] ${msg}`);
       }
-      return { urls: null, stagedUploadIds: null, stageError: msg };
+      return { urls: null, stagedUploadIds: null, clipSources: null, stageError: msg };
     }
   };
 
@@ -713,19 +733,20 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     setUploadStatusText("Waking server...");
     try {
       await ensureBackendAwake();
-      const { urls: stagedClipUrls, stagedUploadIds, stageError } = await stageOrPrepareClips(mergedClips, setUploadStatusText);
+      const { urls: stagedClipUrls, stagedUploadIds, clipSources, stageError } = await stageOrPrepareClips(mergedClips, setUploadStatusText);
       setUploadStatusText(mode === "publish_now" ? "Merging & Publishing..." : "Merging & Queuing...");
 
       const data = await postAgentWithRetry(
         `${apiBase}/upload-merged`,
         () => {
-          if (stagedClipUrls || (isYT && stagedUploadIds?.length)) {
+          if (stagedClipUrls || (isYT && (stagedUploadIds?.length || clipSources?.length))) {
             return {
               method: "POST",
               headers: jsonHeaders(),
               body: JSON.stringify({
                 ...(stagedClipUrls ? { clipUrls: stagedClipUrls } : {}),
                 ...(isYT && stagedUploadIds?.length ? { stagedUploadIds } : {}),
+                ...(isYT && clipSources?.length ? { clipSources } : {}),
                 title: mergedTitle.trim() || "Merged Story Video",
                 ...(isYT
                   ? {
@@ -816,19 +837,20 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     setUploadStatusText("Waking server...");
     try {
       await ensureBackendAwake();
-      const { urls: stagedClipUrls, stagedUploadIds, stageError } = await stageOrPrepareClips(singleClips, setUploadStatusText);
+      const { urls: stagedClipUrls, stagedUploadIds, clipSources, stageError } = await stageOrPrepareClips(singleClips, setUploadStatusText);
       setUploadStatusText(mode === "publish_now" ? "Publishing..." : "Uploading to Queue...");
 
       const data = await postAgentWithRetry(
         `${apiBase}/upload-single`,
         () => {
-        if (stagedClipUrls || (isYT && stagedUploadIds?.length)) {
+        if (stagedClipUrls || (isYT && (stagedUploadIds?.length || clipSources?.length))) {
           return {
             method: "POST",
             headers: jsonHeaders(),
             body: JSON.stringify({
               ...(stagedClipUrls ? { clipUrls: stagedClipUrls } : {}),
               ...(isYT && stagedUploadIds?.length ? { stagedUploadIds } : {}),
+              ...(isYT && clipSources?.length ? { clipSources } : {}),
               title: singleTitle.trim() || singleClips[0]?.title || "Single Video",
               ...(singleClips.length > 1 ? { clipTitlesJson: JSON.stringify(singleClips.map((c) => c.title)) } : {}),
               ...(isYT

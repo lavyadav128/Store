@@ -24,6 +24,8 @@ import {
 } from "../services/youtubeAgent.service.js";
 import {
   createVideoUploadMiddleware,
+  destroyStagedCloudinaryClips,
+  downloadRemoteClipToTemp,
   getBackgroundMergeJob,
   getSignedCloudinaryUploadParams,
   parseClipUrls,
@@ -254,8 +256,67 @@ async function assembleStagedUploads(entries = []) {
 
 async function cleanupStagedUploadDirs(entries = []) {
   await Promise.all(
-    entries.map((e) => fs.promises.rm(getStageDirForId(e.uploadId), { recursive: true, force: true }).catch(() => {}))
+    entries
+      .filter((e) => e && e.uploadId)
+      .map((e) => fs.promises.rm(getStageDirForId(e.uploadId), { recursive: true, force: true }).catch(() => {}))
   );
+}
+
+function parseClipSources(body = {}) {
+  let raw = body?.clipSources;
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      raw = JSON.parse(raw);
+    } catch (_) {
+      raw = [];
+    }
+  }
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      if (!item || typeof item !== "object") return null;
+      if (typeof item.url === "string" && /^https?:\/\//i.test(item.url.trim())) {
+        return {
+          kind: "url",
+          url: item.url.trim(),
+          filename: String(item.filename || "clip.mp4").replace(/[^a-zA-Z0-9._-]/g, "_"),
+        };
+      }
+      const uploadId = sanitizeStageUploadId(item.uploadId);
+      const totalChunks = Number(item.totalChunks);
+      if (uploadId && Number.isInteger(totalChunks) && totalChunks >= 1 && totalChunks <= 2000) {
+        return {
+          kind: "staged",
+          uploadId,
+          totalChunks,
+          filename: String(item.filename || "clip.mp4").replace(/[^a-zA-Z0-9._-]/g, "_"),
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
+
+async function resolveClipSourcesToLocalPaths(sources = []) {
+  const assembledPaths = [];
+  const stagedUrlsToDestroy = [];
+  try {
+    for (let i = 0; i < sources.length; i += 1) {
+      const s = sources[i];
+      if (s.kind === "url") {
+        const tmp = await downloadRemoteClipToTemp(s.url, i);
+        assembledPaths.push(tmp);
+        stagedUrlsToDestroy.push(s.url);
+      } else if (s.kind === "staged") {
+        const tmp = await assembleSingleStagedUpload(s, i);
+        assembledPaths.push(tmp);
+      }
+    }
+    return { assembledPaths, stagedUrlsToDestroy };
+  } catch (err) {
+    safeUnlinkFiles(assembledPaths);
+    throw err;
+  }
 }
 
 async function saveValidatedYouTubeChunk(rawUploadId, rawChunkIndex, rawTotalChunks, buffer) {
@@ -392,17 +453,28 @@ router.post("/upload-chunk-json", async (req, res) => {
 router.post("/upload-merged", handleVideoUpload, async (req, res) => {
   const filePaths = (req.files || []).map((f) => f.path);
   const stagedUploads = parseStagedUploadIds(req.body);
+  const clipSources = parseClipSources(req.body);
+  const allStageCleanup = [...stagedUploads, ...clipSources.filter((s) => s.kind === "staged")];
   try {
     const clipUrls = parseClipUrls(req.body);
-    if (!filePaths.length && !clipUrls.length && !stagedUploads.length && !req.body.videoUrl) {
+    if (!filePaths.length && !clipUrls.length && !stagedUploads.length && !clipSources.length && !req.body.videoUrl) {
       return res.status(400).json({ error: "Please select video clips to merge in sequence." });
     }
 
     const runMerged = async () => {
-      const assembledPaths = stagedUploads.length ? await assembleStagedUploads(stagedUploads) : [];
+      let assembledPaths = [];
+      let stagedUrlsToDestroy = [];
+      if (!filePaths.length && clipSources.length) {
+        const resolved = await resolveClipSourcesToLocalPaths(clipSources);
+        assembledPaths = resolved.assembledPaths;
+        stagedUrlsToDestroy = resolved.stagedUrlsToDestroy;
+      } else if (!filePaths.length && stagedUploads.length) {
+        assembledPaths = await assembleStagedUploads(stagedUploads);
+      }
+
       const payload = {
         filePaths: filePaths.length ? filePaths : assembledPaths,
-        clipUrls,
+        clipUrls: clipSources.length ? [] : clipUrls,
         videoUrl: req.body.videoUrl || "",
         title: req.body.title || "Merged Story Video",
         description: req.body.description || "",
@@ -420,7 +492,10 @@ router.post("/upload-merged", handleVideoUpload, async (req, res) => {
         safeUnlinkFiles(assembledPaths);
         throw err;
       } finally {
-        await cleanupStagedUploadDirs(stagedUploads);
+        await cleanupStagedUploadDirs(allStageCleanup);
+        if (stagedUrlsToDestroy.length) {
+          await destroyStagedCloudinaryClips(stagedUrlsToDestroy).catch(() => {});
+        }
       }
     };
 
@@ -430,7 +505,7 @@ router.post("/upload-merged", handleVideoUpload, async (req, res) => {
           return await runMerged();
         } catch (err) {
           safeUnlinkFiles(filePaths);
-          await cleanupStagedUploadDirs(stagedUploads);
+          await cleanupStagedUploadDirs(allStageCleanup);
           throw err;
         }
       });
@@ -444,7 +519,7 @@ router.post("/upload-merged", handleVideoUpload, async (req, res) => {
     });
   } catch (err) {
     safeUnlinkFiles(filePaths);
-    await cleanupStagedUploadDirs(stagedUploads);
+    await cleanupStagedUploadDirs(allStageCleanup);
     res.status(400).json({ error: err.message });
   }
 });
@@ -469,16 +544,18 @@ router.get("/merge-jobs/:jobId", (req, res) => {
 router.post("/upload-single", handleVideoUpload, async (req, res) => {
   const filePaths = (req.files || []).map((f) => f.path);
   const stagedUploads = parseStagedUploadIds(req.body);
+  const clipSources = parseClipSources(req.body);
+  const allStageCleanup = [...stagedUploads, ...clipSources.filter((s) => s.kind === "staged")];
   try {
     const clipUrls = parseClipUrls(req.body);
     const mode = req.body.mode === "publish_now" ? "publish_now" : "queue";
-    const totalCount = filePaths.length || clipUrls.length || stagedUploads.length;
+    const totalCount = filePaths.length || clipSources.length || clipUrls.length || stagedUploads.length;
 
     // Batch mode: each uploaded clip becomes its own queued item in order (#1, #2, #3...)
     if (totalCount > 1) {
       if (mode === "publish_now") {
         safeUnlinkFiles(filePaths);
-        await cleanupStagedUploadDirs(stagedUploads);
+        await cleanupStagedUploadDirs(allStageCleanup);
         return res.status(400).json({
           error: "Select 1 clip to publish now, or switch action to Add to Queue to batch-queue multiple single clips.",
         });
@@ -495,11 +572,18 @@ router.post("/upload-single", handleVideoUpload, async (req, res) => {
       const runBatch = async () => {
         try {
           for (let i = 0; i < totalCount; i += 1) {
+            const src = clipSources[i];
+            const stagedEntry = src?.kind === "staged" ? src : stagedUploads[i];
             const stagedPath =
-              !filePaths[i] && stagedUploads[i]
-                ? await assembleSingleStagedUpload(stagedUploads[i], i)
+              !filePaths[i] && stagedEntry
+                ? await assembleSingleStagedUpload(stagedEntry, i)
                 : "";
-            const origName = (req.files?.[i]?.originalname || stagedUploads[i]?.filename || `Clip ${i + 1}`)
+            const origName = (
+              req.files?.[i]?.originalname ||
+              src?.filename ||
+              stagedUploads[i]?.filename ||
+              `Clip ${i + 1}`
+            )
               .replace(/\.[^/.]+$/, "")
               .replace(/[_-]+/g, " ")
               .trim();
@@ -508,7 +592,7 @@ router.post("/upload-single", handleVideoUpload, async (req, res) => {
               (req.body.title ? `${req.body.title} #${i + 1}` : origName);
             const resItem = await createOrPublishYouTubeUpload({
               filePaths: filePaths[i] ? [filePaths[i]] : stagedPath ? [stagedPath] : [],
-              videoUrl: clipUrls[i] || "",
+              videoUrl: src?.kind === "url" ? src.url : clipUrls[i] || "",
               title: itemTitle,
               description: req.body.description || itemTitle,
               tags: req.body.tags || "",
@@ -526,7 +610,7 @@ router.post("/upload-single", handleVideoUpload, async (req, res) => {
             queue: await getQueuedItems(YouTubeContent),
           };
         } finally {
-          await cleanupStagedUploadDirs(stagedUploads);
+          await cleanupStagedUploadDirs(allStageCleanup);
         }
       };
 
@@ -536,7 +620,7 @@ router.post("/upload-single", handleVideoUpload, async (req, res) => {
             return await runBatch();
           } catch (err) {
             safeUnlinkFiles(filePaths);
-            await cleanupStagedUploadDirs(stagedUploads);
+            await cleanupStagedUploadDirs(allStageCleanup);
             throw err;
           }
         });
@@ -548,14 +632,17 @@ router.post("/upload-single", handleVideoUpload, async (req, res) => {
     }
 
     const runSingle = async () => {
+      const firstSource = clipSources[0];
+      const stagedList = firstSource?.kind === "staged" ? [firstSource] : stagedUploads;
       const assembledPaths =
-        !filePaths.length && stagedUploads.length ? await assembleStagedUploads(stagedUploads) : [];
+        !filePaths.length && stagedList.length ? await assembleStagedUploads(stagedList) : [];
       const singlePayload = {
         filePaths: filePaths.length ? filePaths : assembledPaths,
-        videoUrl: req.body.videoUrl || clipUrls[0] || "",
+        videoUrl: req.body.videoUrl || (firstSource?.kind === "url" ? firstSource.url : clipUrls[0] || ""),
         title:
           req.body.title ||
           req.files?.[0]?.originalname?.replace(/\.[^/.]+$/, "") ||
+          firstSource?.filename?.replace(/\.[^/.]+$/, "") ||
           stagedUploads[0]?.filename?.replace(/\.[^/.]+$/, "") ||
           "Single Clip",
         description: req.body.description || "",
@@ -573,7 +660,7 @@ router.post("/upload-single", handleVideoUpload, async (req, res) => {
         safeUnlinkFiles(assembledPaths);
         throw err;
       } finally {
-        await cleanupStagedUploadDirs(stagedUploads);
+        await cleanupStagedUploadDirs(allStageCleanup);
       }
     };
 
@@ -583,7 +670,7 @@ router.post("/upload-single", handleVideoUpload, async (req, res) => {
           return await runSingle();
         } catch (err) {
           safeUnlinkFiles(filePaths);
-          await cleanupStagedUploadDirs(stagedUploads);
+          await cleanupStagedUploadDirs(allStageCleanup);
           throw err;
         }
       });
@@ -597,7 +684,7 @@ router.post("/upload-single", handleVideoUpload, async (req, res) => {
     });
   } catch (err) {
     safeUnlinkFiles(filePaths);
-    await cleanupStagedUploadDirs(stagedUploads);
+    await cleanupStagedUploadDirs(allStageCleanup);
     res.status(400).json({ error: err.message });
   }
 });
