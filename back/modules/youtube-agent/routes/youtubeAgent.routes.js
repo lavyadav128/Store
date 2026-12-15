@@ -40,13 +40,15 @@ const handleVideoUpload = createVideoUploadMiddleware("yt_clip", 20);
 
 // Public Google OAuth redirect callback
 youtubeOAuthCallbackRouter.get("/oauth/callback", async (req, res) => {
-  const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
+  const { code, state, error } = req.query;
+  const decodedState = verifySignedState(state);
+  const frontendUrl =
+    decodedState?.returnOrigin || process.env.FRONTEND_URL || "http://localhost:3000";
   try {
-    const { code, state, error } = req.query;
     if (error) {
       return res.redirect(`${frontendUrl}/admin-dashboard?yt_oauth=error&reason=${encodeURIComponent(String(error))}`);
     }
-    if (!code || !verifySignedState(state)) {
+    if (!code || !decodedState) {
       return res.redirect(`${frontendUrl}/admin-dashboard?yt_oauth=error&reason=invalid_state`);
     }
     await exchangeYouTubeOAuthCode(String(code));
@@ -107,7 +109,10 @@ router.post("/stop", async (_req, res) => {
 
 router.get("/oauth/url", (req, res) => {
   try {
-    const { url } = buildYouTubeOAuthUrl(req.user?._id || "admin");
+    const originHeader = req.get("origin");
+    const url = buildYouTubeOAuthUrl({
+      returnOrigin: originHeader || process.env.FRONTEND_URL || "http://localhost:3000",
+    });
     res.json({ success: true, url });
   } catch (err) {
     res.status(400).json({ error: err.message });

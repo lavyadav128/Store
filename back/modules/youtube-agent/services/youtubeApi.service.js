@@ -163,6 +163,12 @@ export async function getValidYouTubeAccessToken(forceRefresh = false) {
 
   const data = await res.json();
   if (!res.ok || !data.access_token) {
+    if (data?.error === "invalid_grant" || /expired or revoked/i.test(data?.error_description || "")) {
+      config.oauthTokens = { accessToken: "", refreshToken: "", expiryDate: 0, scope: "", connectedAt: null };
+      config.lastError = "YouTube OAuth expired or was revoked. Click Connect YouTube OAuth to re-link.";
+      await config.save().catch(() => {});
+      throw new Error("YouTube OAuth expired or was revoked. Please click 'Connect YouTube OAuth' to reconnect.");
+    }
     throw new Error(data.error_description || data.error || "Failed to refresh YouTube token.");
   }
 
