@@ -147,6 +147,7 @@ router.post("/sync-channel", async (_req, res) => {
 
 router.get("/cloudinary-sign", (_req, res) => {
   try {
+    console.log("[YT Upload] cloudinary-sign requested");
     res.json({ success: true, ...getSignedCloudinaryUploadParams("agent-staging") });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -350,12 +351,40 @@ router.post(
         req.query.totalChunks || req.body?.totalChunks,
         req.file?.buffer
       );
+      if (result.chunkIndex === 0) {
+        console.log(`[YT Upload] form chunk 0/${result.totalChunks} saved (${result.bytes}B)`);
+      }
       return res.json(result);
     } catch (err) {
       return res.status(err.statusCode || 500).json({ error: err.message || "Failed saving video chunk." });
     }
   }
 );
+
+/**
+ * Pure JSON base64 micro-chunk receiver (exact same application/json transport as normal API calls).
+ */
+router.post("/upload-chunk-json", async (req, res) => {
+  try {
+    const rawB64 = String(req.body?.dataB64 || "").trim();
+    if (!rawB64) {
+      return res.status(400).json({ error: "Missing base64 chunk payload." });
+    }
+    const buf = Buffer.from(rawB64, "base64");
+    const result = await saveValidatedYouTubeChunk(
+      req.body?.uploadId || req.query.uploadId,
+      req.body?.chunkIndex ?? req.query.chunkIndex,
+      req.body?.totalChunks || req.query.totalChunks,
+      buf
+    );
+    if (result.chunkIndex === 0) {
+      console.log(`[YT Upload] json chunk 0/${result.totalChunks} saved (${result.bytes}B)`);
+    }
+    return res.json(result);
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ error: err.message || "Failed saving JSON video chunk." });
+  }
+});
 
 /**
  * 1) Multi-Clip Merger: uploads multiple clips in sequence -> merges via FFmpeg -> publish now OR add to queue.

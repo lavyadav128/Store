@@ -232,6 +232,31 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     });
   };
 
+  const readFileBufferMobile = async (fileObj) => {
+    try {
+      const b1 = await fileObj.arrayBuffer();
+      if (b1 && b1.byteLength > 0) return b1;
+    } catch (_) {}
+    if (typeof Response !== "undefined") {
+      try {
+        const b2 = await new Response(fileObj).arrayBuffer();
+        if (b2 && b2.byteLength > 0) return b2;
+      } catch (_) {}
+    }
+    if (typeof FileReader !== "undefined") {
+      try {
+        const b3 = await new Promise((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(fr.result);
+          fr.onerror = () => reject(fr.error || new Error("FileReader failed"));
+          fr.readAsArrayBuffer(fileObj);
+        });
+        if (b3 && b3.byteLength > 0) return b3;
+      } catch (_) {}
+    }
+    return null;
+  };
+
   // Materialize Android/iOS gallery File handles into in-memory Blobs immediately on selection
   // so mobile Chrome/Safari never throws net::ERR_UPLOAD_FILE_CHANGED later during upload.
   const materializeMobileFiles = async (fileList) => {
@@ -240,19 +265,23 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     for (let i = 0; i < rawFiles.length; i += 1) {
       const f = rawFiles[i];
       let safeBlob = f;
+      let isBuffered = false;
       if (f.size <= 95 * 1024 * 1024) {
-        try {
-          const buf = await f.arrayBuffer();
-          safeBlob = new Blob([buf], { type: f.type || "video/mp4" });
-        } catch (_) {
-          if (isYT && typeof Response !== "undefined") {
-            try {
-              const buf = await new Response(f).arrayBuffer();
-              safeBlob = new Blob([buf], { type: f.type || "video/mp4" });
-            } catch (_) {
-              safeBlob = f;
-            }
+        if (isYT) {
+          const buf = await readFileBufferMobile(f);
+          if (buf && buf.byteLength > 0) {
+            safeBlob = new Blob([buf], { type: f.type || "video/mp4" });
+            isBuffered = true;
           } else {
+            notify(`Cannot read "${f.name || "selected clip"}" from phone storage. Copy/download it locally and re-select.`, "error");
+            continue;
+          }
+        } else {
+          try {
+            const buf = await f.arrayBuffer();
+            safeBlob = new Blob([buf], { type: f.type || "video/mp4" });
+            isBuffered = true;
+          } catch (_) {
             safeBlob = f;
           }
         }
@@ -261,6 +290,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
       out.push({
         id: `${Date.now()}_${i}_${name}_${Math.random().toString(36).slice(2, 6)}`,
         file: safeBlob,
+        isBuffered,
         name,
         title: name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 95),
         size: safeBlob.size || f.size,
@@ -497,10 +527,25 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
     return data;
   };
 
+  const blobToBase64Chunk = async (blobSlice) => {
+    const buf = await readFileBufferMobile(blobSlice);
+    if (!buf || !buf.byteLength) {
+      throw new Error("Could not read video chunk from device memory.");
+    }
+    const bytes = new Uint8Array(buf);
+    let binary = "";
+    const step = 8192;
+    for (let off = 0; off < bytes.length; off += step) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(off, Math.min(off + step, bytes.length)));
+    }
+    return btoa(binary);
+  };
+
   const stageYouTubeClipsViaMicroChunks = async (clips, onStatus) => {
-    const MICRO_CHUNK_SIZE = 512 * 1024;
+    const MICRO_CHUNK_SIZE = 256 * 1024;
     const stagedUploadIds = [];
     const baseAuth = authOnlyHeaders();
+    let preferJsonChunks = false;
 
     for (let i = 0; i < clips.length; i += 1) {
       const c = clips[i];
@@ -517,56 +562,97 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
         const start = chunkIndex * MICRO_CHUNK_SIZE;
         const end = Math.min(start + MICRO_CHUNK_SIZE, totalSize);
         const chunkBlob = fileObj.slice(start, end, fileObj.type || "video/mp4");
-        const chunkUrl = `${apiBase}/upload-chunk-form?uploadId=${encodeURIComponent(uploadId)}&chunkIndex=${chunkIndex}&totalChunks=${totalChunks}`;
+        const formUrl = `${apiBase}/upload-chunk-form?uploadId=${encodeURIComponent(uploadId)}&chunkIndex=${chunkIndex}&totalChunks=${totalChunks}`;
+        const jsonUrl = `${apiBase}/upload-chunk-json`;
 
         let uploadedOk = false;
         let lastChunkErr = null;
         for (let attempt = 0; attempt < 5; attempt += 1) {
           try {
-            const cfd = new FormData();
-            cfd.append("chunk", chunkBlob, `part_${chunkIndex}.bin`);
-
             const updateProgress = (frac = 1) => {
               const overallBytes = start + frac * (end - start);
               const pct = Math.min(99, Math.round((overallBytes / Math.max(1, totalSize)) * 100));
               if (onStatus) onStatus(`Safe Upload ${i + 1}/${clips.length} (${pct}%)...`);
             };
 
-            if (attempt % 2 === 1 && typeof fetch === "function") {
-              const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-              const timer = controller ? setTimeout(() => controller.abort(), 35000) : null;
-              try {
-                const res = await fetch(chunkUrl, {
-                  method: "POST",
-                  headers: baseAuth,
-                  body: cfd,
-                  cache: "no-store",
-                  ...(controller ? { signal: controller.signal } : {}),
-                });
-                if (timer) clearTimeout(timer);
-                const parsed = await safeParseJson(res);
-                if (res.ok && parsed.success) {
+            const useJsonThisAttempt = preferJsonChunks || attempt >= 2;
+            if (useJsonThisAttempt) {
+              const dataB64 = await blobToBase64Chunk(chunkBlob);
+              const payloadStr = JSON.stringify({ uploadId, chunkIndex, totalChunks, dataB64 });
+
+              if (attempt === 3) {
+                const xhrRes = await uploadChunkXhr(jsonUrl, payloadStr, jsonHeaders(), updateProgress, 35000);
+                if (xhrRes.ok && xhrRes.data?.success) {
+                  preferJsonChunks = true;
                   uploadedOk = true;
-                  updateProgress(1);
                   break;
                 }
-                lastChunkErr = new Error(parsed.error || `Chunk HTTP ${res.status}`);
-              } catch (fetchErr) {
-                if (timer) clearTimeout(timer);
-                throw fetchErr;
+                lastChunkErr = new Error(xhrRes.data?.error || `JSON Chunk HTTP ${xhrRes.status}`);
+              } else {
+                const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+                const timer = controller ? setTimeout(() => controller.abort(), 35000) : null;
+                try {
+                  const res = await fetch(jsonUrl, {
+                    method: "POST",
+                    headers: jsonHeaders(),
+                    body: payloadStr,
+                    cache: "no-store",
+                    ...(controller ? { signal: controller.signal } : {}),
+                  });
+                  if (timer) clearTimeout(timer);
+                  const parsed = await safeParseJson(res);
+                  if (res.ok && parsed.success) {
+                    preferJsonChunks = true;
+                    uploadedOk = true;
+                    updateProgress(1);
+                    break;
+                  }
+                  lastChunkErr = new Error(parsed.error || `JSON Chunk HTTP ${res.status}`);
+                } catch (fetchErr) {
+                  if (timer) clearTimeout(timer);
+                  throw fetchErr;
+                }
               }
             } else {
-              const xhrRes = await uploadChunkXhr(chunkUrl, cfd, baseAuth, updateProgress, 35000);
-              if (xhrRes.ok && xhrRes.data?.success) {
-                uploadedOk = true;
-                break;
+              const cfd = new FormData();
+              cfd.append("chunk", chunkBlob, `part_${chunkIndex}.bin`);
+
+              if (attempt === 1 && typeof fetch === "function") {
+                const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+                const timer = controller ? setTimeout(() => controller.abort(), 35000) : null;
+                try {
+                  const res = await fetch(formUrl, {
+                    method: "POST",
+                    headers: baseAuth,
+                    body: cfd,
+                    cache: "no-store",
+                    ...(controller ? { signal: controller.signal } : {}),
+                  });
+                  if (timer) clearTimeout(timer);
+                  const parsed = await safeParseJson(res);
+                  if (res.ok && parsed.success) {
+                    uploadedOk = true;
+                    updateProgress(1);
+                    break;
+                  }
+                  lastChunkErr = new Error(parsed.error || `Chunk HTTP ${res.status}`);
+                } catch (fetchErr) {
+                  if (timer) clearTimeout(timer);
+                  throw fetchErr;
+                }
+              } else {
+                const xhrRes = await uploadChunkXhr(formUrl, cfd, baseAuth, updateProgress, 35000);
+                if (xhrRes.ok && xhrRes.data?.success) {
+                  uploadedOk = true;
+                  break;
+                }
+                lastChunkErr = new Error(xhrRes.data?.error || `Chunk HTTP ${xhrRes.status}`);
               }
-              lastChunkErr = new Error(xhrRes.data?.error || `Chunk HTTP ${xhrRes.status}`);
             }
           } catch (err) {
             lastChunkErr = err;
           }
-          await new Promise((r) => setTimeout(r, Math.min(4000, 700 * (attempt + 1))));
+          await new Promise((r) => setTimeout(r, Math.min(3500, 600 * (attempt + 1))));
           if (attempt >= 1) {
             await ensureBackendAwake().catch(() => {});
           }
@@ -574,7 +660,7 @@ export default function AgentVideoQueueWorkspace({ platform = "youtube" }) {
 
         if (!uploadedOk) {
           throw new Error(
-            `[Safe Chunk ${chunkIndex + 1}/${totalChunks}] ${lastChunkErr?.message || "Connection dropped during upload."}`
+            `[Safe Chunk ${chunkIndex + 1}/${totalChunks} mem=${c.isBuffered ? 1 : 0}] ${lastChunkErr?.message || "Connection dropped during upload."}`
           );
         }
       }
